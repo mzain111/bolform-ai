@@ -1,0 +1,1151 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Camera,
+  CheckCircle2,
+  FileSpreadsheet,
+  Loader2,
+  Mic,
+  MicOff,
+  Plus,
+  Printer,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
+import VoiceFeedbackSpeaker from "@/components/VoiceFeedbackSpeaker";
+import { FORM_TEMPLATES } from "@/lib/templates";
+
+const FIELD_TYPES = [
+  { value: "text", label: "Text" },
+  { value: "number", label: "Number" },
+  { value: "date", label: "Date" },
+  { value: "email", label: "Email" },
+  { value: "tel", label: "Phone" },
+  { value: "textarea", label: "Long Text" },
+  { value: "select", label: "Dropdown" },
+];
+
+function compressFormPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    img.onload = () => {
+      try {
+        const maxWidth = 1024;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Canvas context unavailable.");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+        const commaIdx = dataUrl.indexOf(",");
+        URL.revokeObjectURL(objectUrl);
+        resolve({
+          imageBase64: commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+          mimeType: "image/jpeg",
+          previewUrl: dataUrl,
+        });
+      } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        reject(err);
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("Could not read this image file."));
+    };
+
+    img.src = objectUrl;
+  });
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || "");
+      const idx = result.indexOf(",");
+      resolve(idx !== -1 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("Failed to read recorded audio."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function createEmptyValues(fields) {
+  const out = {};
+  for (const field of fields) {
+    out[field.id] = "";
+  }
+  return out;
+}
+
+export default function FillWorkspace() {
+  const defaultTemplate = FORM_TEMPLATES[0];
+
+  // Form schema & source state
+  const [sourceTab, setSourceTab] = useState("template"); // "template" | "scan" | "custom"
+  const [activeTemplateId, setActiveTemplateId] = useState(defaultTemplate.id);
+  const [sourceType, setSourceType] = useState("template");
+  const [formTitle, setFormTitle] = useState(defaultTemplate.title);
+  const [formTitleUrdu, setFormTitleUrdu] = useState(defaultTemplate.titleUrdu);
+  const [fields, setFields] = useState(defaultTemplate.fields);
+  const [values, setValues] = useState(() =>
+    createEmptyValues(defaultTemplate.fields)
+  );
+
+  // Scan blank form state
+  const scanFileRef = useRef(null);
+  const scanCameraRef = useRef(null);
+  const [scanPreviewUrl, setScanPreviewUrl] = useState("");
+  const [extractingForm, setExtractingForm] = useState(false);
+
+  // Custom field builder inputs
+  const [newFieldLabel, setNewFieldLabel] = useState("");
+  const [newFieldLabelUrdu, setNewFieldLabelUrdu] = useState("");
+  const [newFieldType, setNewFieldType] = useState("text");
+  const [newFieldRequired, setNewFieldRequired] = useState(true);
+  const [newFieldOptions, setNewFieldOptions] = useState("");
+
+  // Dual Voice Input state
+  const [transcript, setTranscript] = useState("");
+  const [dictationLang, setDictationLang] = useState("ur-PK");
+  const [isDictating, setIsDictating] = useState(false);
+  const recognitionRef = useRef(null);
+
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const mediaStreamRef = useRef(null);
+
+  // AI Fill state
+  const [isFillingAI, setIsFillingAI] = useState(false);
+  const [aiMeta, setAiMeta] = useState(null);
+  const [error, setError] = useState("");
+
+  // Save Submission state
+  const [saving, setSaving] = useState(false);
+  const [savedFormId, setSavedFormId] = useState(null);
+  const [saveMessage, setSaveMessage] = useState("");
+
+  // Cleanup mic/speech on unmount
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+      }
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  // Recording timer
+  useEffect(() => {
+    if (!isRecordingAudio) return;
+    const timer = setInterval(() => {
+      setRecordingSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isRecordingAudio]);
+
+  const missingRequiredFields = fields.filter(
+    (f) => f.required && !String(values?.[f.id] || "").trim()
+  );
+  const requiredFields = fields.filter((f) => f.required);
+  const filledRequiredCount =
+    requiredFields.length - missingRequiredFields.length;
+
+  function selectTemplate(template) {
+    setActiveTemplateId(template.id);
+    setSourceType("template");
+    setFormTitle(template.title);
+    setFormTitleUrdu(template.titleUrdu);
+    setFields(template.fields);
+    setValues(createEmptyValues(template.fields));
+    setAiMeta(null);
+    setSavedFormId(null);
+    setSaveMessage("");
+    setError("");
+  }
+
+  async function handleScanFormFile(file) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please select an image file (JPEG, PNG, or WebP).");
+      return;
+    }
+
+    setError("");
+    setExtractingForm(true);
+    setSavedFormId(null);
+    setSaveMessage("");
+
+    try {
+      const compressed = await compressFormPhoto(file);
+      setScanPreviewUrl(compressed.previewUrl);
+
+      const response = await fetch("/api/ai/extract-form", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: compressed.imageBase64,
+          mimeType: compressed.mimeType,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(data.error || "Could not extract fields from this form photo.");
+        return;
+      }
+
+      setSourceType("scanned");
+      setActiveTemplateId("scanned");
+      setFormTitle(data.title || "Scanned Paper Form");
+      setFormTitleUrdu(data.titleUrdu || "");
+      setFields(data.fields || []);
+      setValues(createEmptyValues(data.fields || []));
+      setAiMeta({
+        confidence: 90,
+        feedbackEnglish: `Extracted ${data.fields?.length || 0} interactive fields from your paper form. Speak now to auto-fill!`,
+        feedbackUrdu: `آپ کے کاغذی فارم سے ${data.fields?.length || 0} خانے نکال لیے گئے ہیں۔ اب بول کر پُر کریں!`,
+      });
+    } catch (err) {
+      setError(err?.message || "Failed to scan blank form.");
+    } finally {
+      setExtractingForm(false);
+    }
+  }
+
+  function handleAddCustomField(event) {
+    event.preventDefault();
+    const label = newFieldLabel.trim();
+    if (!label) return;
+
+    const baseId = label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    let id = baseId || `custom_${fields.length + 1}`;
+    const existingIds = new Set(fields.map((f) => f.id));
+    if (existingIds.has(id)) {
+      id = `${id}_${Date.now().toString().slice(-4)}`;
+    }
+
+    const options =
+      newFieldType === "select"
+        ? newFieldOptions
+            .split(",")
+            .map((o) => o.trim())
+            .filter(Boolean)
+        : [];
+
+    const nextField = {
+      id,
+      label,
+      labelUrdu: newFieldLabelUrdu.trim(),
+      type: newFieldType === "select" && options.length === 0 ? "text" : newFieldType,
+      required: newFieldRequired,
+      options,
+    };
+
+    setSourceType("custom");
+    setActiveTemplateId("custom");
+    setFields((prev) => [...prev, nextField]);
+    setValues((prev) => ({ ...prev, [id]: "" }));
+    setNewFieldLabel("");
+    setNewFieldLabelUrdu("");
+    setNewFieldOptions("");
+  }
+
+  function handleRemoveField(fieldId) {
+    if (fields.length <= 1) {
+      setError("A form must have at least one field.");
+      return;
+    }
+    setFields((prev) => prev.filter((f) => f.id !== fieldId));
+    setValues((prev) => {
+      const copy = { ...prev };
+      delete copy[fieldId];
+      return copy;
+    });
+  }
+
+  async function submitToFillAI({ textTranscript = "", audioBase64 = "", audioMimeType = "" }) {
+    if (!fields.length) return;
+    setError("");
+    setIsFillingAI(true);
+    setSavedFormId(null);
+    setSaveMessage("");
+
+    try {
+      const response = await fetch("/api/ai/fill-form", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fields,
+          currentValues: values,
+          transcript: textTranscript,
+          audioBase64,
+          audioMimeType,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(data.error || "Could not fill form from voice input.");
+        return;
+      }
+
+      if (data.values && typeof data.values === "object") {
+        setValues((prev) => ({ ...prev, ...data.values }));
+      }
+      setAiMeta({
+        confidence: data.confidence ?? 85,
+        feedbackEnglish: data.feedbackEnglish || "",
+        feedbackUrdu: data.feedbackUrdu || "",
+      });
+    } catch {
+      setError("Network error while contacting BolForm AI.");
+    } finally {
+      setIsFillingAI(false);
+    }
+  }
+
+  async function startOrStopAudioRecording() {
+    setError("");
+
+    if (isRecordingAudio) {
+      try {
+        mediaRecorderRef.current?.stop();
+      } catch {}
+      setIsRecordingAudio(false);
+      return;
+    }
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setError(
+        "Audio recording is unavailable in this browser. Use Live Dictation or the text transcript box below."
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+
+      const preferredTypes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+      ];
+      const mimeType =
+        preferredTypes.find((type) => MediaRecorder.isTypeSupported?.(type)) ||
+        "";
+
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        setIsRecordingAudio(false);
+
+        const actualType = recorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(audioChunksRef.current, { type: actualType });
+        if (blob.size < 400) {
+          setError("Recording was too short. Please speak for at least 1 second.");
+          return;
+        }
+
+        try {
+          const base64Audio = await blobToBase64(blob);
+          await submitToFillAI({
+            audioBase64: base64Audio,
+            audioMimeType: actualType.split(";")[0],
+          });
+        } catch (err) {
+          setError(err?.message || "Failed to process audio clip.");
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      setRecordingSeconds(0);
+      setIsRecordingAudio(true);
+      recorder.start();
+    } catch {
+      setError(
+        "Microphone permission denied. Allow mic access or type in the transcript box below."
+      );
+      setIsRecordingAudio(false);
+    }
+  }
+
+  function toggleLiveDictation() {
+    setError("");
+
+    if (isDictating) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {}
+      setIsDictating(false);
+      return;
+    }
+
+    const SpeechRecognition =
+      typeof window !== "undefined" &&
+      (window.SpeechRecognition || window.webkitSpeechRecognition);
+
+    if (!SpeechRecognition) {
+      setError(
+        "Live browser dictation is unavailable in this browser. Use Record Voice (Gemini Audio) or type below."
+      );
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = dictationLang;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+
+    let finalBuffer = transcript ? `${transcript.trim()} ` : "";
+
+    recognition.onresult = (event) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const piece = event.results[i][0]?.transcript || "";
+        if (event.results[i].isFinal) {
+          finalBuffer += `${piece} `;
+        } else {
+          interim += piece;
+        }
+      }
+      setTranscript(`${finalBuffer}${interim}`.trim());
+    };
+
+    recognition.onerror = (event) => {
+      if (event?.error !== "aborted") {
+        setError(`Speech recognition error: ${event?.error || "unavailable"}`);
+      }
+      setIsDictating(false);
+    };
+
+    recognition.onend = () => {
+      setIsDictating(false);
+    };
+
+    recognitionRef.current = recognition;
+    setIsDictating(true);
+    recognition.start();
+  }
+
+  async function handleSaveSubmission(status = "completed") {
+    setError("");
+    setSaveMessage("");
+    setSaving(true);
+
+    try {
+      const response = await fetch("/api/forms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: formTitle.trim() || "Untitled Form",
+          titleUrdu: formTitleUrdu.trim(),
+          templateId: activeTemplateId,
+          sourceType,
+          fields,
+          values,
+          status,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(data.error || "Failed to save form submission.");
+        return;
+      }
+
+      setSavedFormId(data.form?._id || null);
+      setSaveMessage(
+        status === "draft"
+          ? "Saved as draft in your history."
+          : "Form submission saved to MongoDB!"
+      );
+    } catch {
+      setError("Network error while saving submission.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* 3 Form Sources Panel */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex flex-wrap gap-2">
+            {[
+              {
+                id: "template",
+                label: "Pre-Built Templates",
+                icon: FileSpreadsheet,
+              },
+              { id: "scan", label: "Scan Blank Form", icon: Camera },
+              {
+                id: "custom",
+                label: "Custom Form Builder",
+                icon: SlidersHorizontal,
+              },
+            ].map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSourceTab(id)}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors sm:text-sm ${
+                  sourceTab === id
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {sourceTab === "template" && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {FORM_TEMPLATES.map((tpl) => {
+              const selected =
+                sourceType === "template" && activeTemplateId === tpl.id;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => selectTemplate(tpl)}
+                  className={`rounded-xl border p-3.5 text-left transition-all ${
+                    selected
+                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
+                      : "border-slate-200 bg-white hover:border-indigo-300"
+                  }`}
+                >
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                    {tpl.category}
+                  </span>
+                  <h3 className="mt-1 text-sm font-bold text-slate-900">
+                    {tpl.title}
+                  </h3>
+                  <p
+                    dir="rtl"
+                    lang="ur"
+                    className="mt-0.5 text-right text-xs text-indigo-900"
+                  >
+                    {tpl.titleUrdu}
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    {tpl.fields.length} fields
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {sourceTab === "scan" && (
+          <div className="mt-4 flex flex-col items-center justify-between gap-4 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-6 sm:flex-row">
+            <div className="flex items-center gap-4">
+              {scanPreviewUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={scanPreviewUrl}
+                  alt="Scanned blank form preview"
+                  className="h-20 w-20 rounded-xl border border-slate-200 object-cover bg-white"
+                />
+              ) : (
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-700">
+                  <Camera className="h-6 w-6" />
+                </div>
+              )}
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Convert Any Paper Form Photo into a Digital Form
+                </h3>
+                <p className="mt-1 text-xs text-slate-600">
+                  Upload a photo of a clinic slip, admission sheet, or paper
+                  application — Gemini Vision detects all labels &amp; field types.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={extractingForm}
+                onClick={() => scanFileRef.current?.click()}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+              >
+                {extractingForm ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <UploadCloud className="h-4 w-4" />
+                )}
+                <span>
+                  {extractingForm ? "Extracting Fields..." : "Upload Blank Form"}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={extractingForm}
+                onClick={() => scanCameraRef.current?.click()}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+              >
+                <Camera className="h-4 w-4" />
+                <span>Camera</span>
+              </button>
+            </div>
+
+            <input
+              ref={scanFileRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => handleScanFormFile(e.target.files?.[0])}
+              className="hidden"
+            />
+            <input
+              ref={scanCameraRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(e) => handleScanFormFile(e.target.files?.[0])}
+              className="hidden"
+            />
+          </div>
+        )}
+
+        {sourceTab === "custom" && (
+          <form
+            onSubmit={handleAddCustomField}
+            className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Form Title
+                </label>
+                <input
+                  type="text"
+                  value={formTitle}
+                  onChange={(e) => {
+                    setSourceType("custom");
+                    setFormTitle(e.target.value);
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Form Title (Urdu Optional)
+                </label>
+                <input
+                  type="text"
+                  dir="rtl"
+                  value={formTitleUrdu}
+                  onChange={(e) => {
+                    setSourceType("custom");
+                    setFormTitleUrdu(e.target.value);
+                  }}
+                  placeholder="اردو عنوان"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right text-sm text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-12 sm:items-end">
+              <div className="sm:col-span-4">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  New Field Label *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newFieldLabel}
+                  onChange={(e) => setNewFieldLabel(e.target.value)}
+                  placeholder="e.g., Father Name"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Urdu Label
+                </label>
+                <input
+                  type="text"
+                  dir="rtl"
+                  value={newFieldLabelUrdu}
+                  onChange={(e) => setNewFieldLabelUrdu(e.target.value)}
+                  placeholder="والد کا نام"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Type
+                </label>
+                <select
+                  value={newFieldType}
+                  onChange={(e) => setNewFieldType(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                >
+                  {FIELD_TYPES.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-3 flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={newFieldRequired}
+                    onChange={(e) => setNewFieldRequired(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+                  />
+                  Required
+                </label>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Add Field</span>
+                </button>
+              </div>
+            </div>
+
+            {newFieldType === "select" && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Dropdown Options (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={newFieldOptions}
+                  onChange={(e) => setNewFieldOptions(e.target.value)}
+                  placeholder="Option A, Option B, Option C"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+          </form>
+        )}
+      </section>
+
+      {/* Dual Voice Input Bar */}
+      <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-white via-indigo-50/35 to-white p-5 shadow-xs">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Dual Voice Input (English, اردو &amp; Roman Urdu)
+            </h2>
+            <p className="text-xs text-slate-600">
+              Speak naturally to fill multiple fields at once. Existing filled
+              answers are preserved unless you correct them.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Mode 1: Record Voice Audio for Gemini */}
+            <button
+              type="button"
+              disabled={isFillingAI || isDictating}
+              onClick={startOrStopAudioRecording}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-xs transition-colors ${
+                isRecordingAudio
+                  ? "bg-red-600 text-white animate-pulse hover:bg-red-700"
+                  : "bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60"
+              }`}
+            >
+              {isRecordingAudio ? (
+                <>
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>Stop &amp; Fill ({recordingSeconds}s)</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="h-4 w-4" />
+                  <span>Record Voice (Gemini Audio)</span>
+                </>
+              )}
+            </button>
+
+            {/* Mode 2: Live SpeechRecognition Dictation + Language Toggle */}
+            <div className="inline-flex items-center rounded-xl border border-slate-300 bg-white p-1">
+              <select
+                aria-label="Dictation language"
+                disabled={isDictating}
+                value={dictationLang}
+                onChange={(e) => setDictationLang(e.target.value)}
+                className="rounded-lg bg-transparent px-2 py-1 text-xs font-semibold text-slate-700 focus:outline-none"
+              >
+                <option value="ur-PK">اردو (ur-PK)</option>
+                <option value="en-US">English (en-US)</option>
+              </select>
+              <button
+                type="button"
+                disabled={isFillingAI || isRecordingAudio}
+                onClick={toggleLiveDictation}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  isDictating
+                    ? "bg-red-600 text-white"
+                    : "bg-slate-100 text-slate-800 hover:bg-slate-200"
+                }`}
+              >
+                {isDictating ? (
+                  <>
+                    <MicOff className="h-3.5 w-3.5" />
+                    <span>Stop Dictation</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="h-3.5 w-3.5 text-indigo-600" />
+                    <span>Live Dictation</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Text Transcript / Fallback Box */}
+        <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+          <textarea
+            rows={2}
+            value={transcript}
+            disabled={isFillingAI}
+            onChange={(e) => setTranscript(e.target.value)}
+            placeholder='Example: "Mera naam Zain hai, age 24, phone 0300-1234567, email zain@example.com, aur severe headache hai."'
+            className="w-full flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+          />
+          <button
+            type="button"
+            disabled={isFillingAI || isRecordingAudio || !transcript.trim()}
+            onClick={() => submitToFillAI({ textTranscript: transcript })}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50"
+          >
+            {isFillingAI ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Filling Form...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-4 w-4 text-indigo-300" />
+                <span>Auto-Fill with AI</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* AI Feedback & Missing-Field Assistant */}
+        {(aiMeta || missingRequiredFields.length > 0) && (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                {aiMeta?.confidence !== undefined && (
+                  <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200">
+                    AI Confidence: {aiMeta.confidence}%
+                  </span>
+                )}
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                  Required: {filledRequiredCount} / {requiredFields.length}
+                </span>
+              </div>
+
+              <VoiceFeedbackSpeaker
+                title={formTitle}
+                fields={fields}
+                values={values}
+                feedbackEnglish={aiMeta?.feedbackEnglish || ""}
+                feedbackUrdu={aiMeta?.feedbackUrdu || ""}
+              />
+            </div>
+
+            {aiMeta?.feedbackEnglish && (
+              <p className="mt-2.5 text-xs leading-relaxed text-slate-700">
+                {aiMeta.feedbackEnglish}
+              </p>
+            )}
+            {aiMeta?.feedbackUrdu && (
+              <p
+                dir="rtl"
+                lang="ur"
+                className="mt-1.5 text-right text-sm leading-7 text-indigo-950"
+              >
+                {aiMeta.feedbackUrdu}
+              </p>
+            )}
+
+            {missingRequiredFields.length > 0 && (
+              <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="text-xs text-amber-950">
+                  <span className="font-bold">Missing required fields: </span>
+                  {missingRequiredFields.map((f) => f.label).join(", ")}
+                </div>
+                <button
+                  type="button"
+                  onClick={startOrStopAudioRecording}
+                  disabled={isFillingAI}
+                  className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 sm:self-center"
+                >
+                  <Mic className="h-3.5 w-3.5" />
+                  <span>
+                    {isRecordingAudio
+                      ? `Stop (${recordingSeconds}s)`
+                      : "Tap Mic for Missing Fields"}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Interactive Form Fields */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">{formTitle}</h2>
+            {formTitleUrdu && (
+              <p
+                dir="rtl"
+                lang="ur"
+                className="mt-0.5 text-right text-sm font-medium text-indigo-800 sm:text-left"
+              >
+                {formTitleUrdu}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setValues(createEmptyValues(fields));
+              setAiMeta(null);
+              setSavedFormId(null);
+              setSaveMessage("");
+            }}
+            className="inline-flex items-center gap-1.5 self-start rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Clear Values</span>
+          </button>
+        </div>
+
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          {fields.map((field) => {
+            const val = values[field.id] ?? "";
+            const isMissingRequired = field.required && !String(val).trim();
+
+            return (
+              <div
+                key={field.id}
+                className={`rounded-xl border p-3.5 transition-colors ${
+                  field.type === "textarea" ? "sm:col-span-2" : ""
+                } ${
+                  isMissingRequired
+                    ? "border-amber-300 bg-amber-50/40"
+                    : "border-slate-200 bg-slate-50/40"
+                }`}
+              >
+                <div className="mb-1.5 flex items-start justify-between gap-2">
+                  <label
+                    htmlFor={`field-${field.id}`}
+                    className="block text-xs font-bold text-slate-800"
+                  >
+                    {field.label}
+                    {field.required && (
+                      <span className="ml-1 text-red-600">*</span>
+                    )}
+                    {field.labelUrdu && (
+                      <span
+                        dir="rtl"
+                        lang="ur"
+                        className="ml-2 font-medium text-indigo-800"
+                      >
+                        ({field.labelUrdu})
+                      </span>
+                    )}
+                  </label>
+
+                  {sourceTab === "custom" && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveField(field.id)}
+                      aria-label={`Remove ${field.label}`}
+                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {field.type === "textarea" ? (
+                  <textarea
+                    id={`field-${field.id}`}
+                    rows={3}
+                    value={val}
+                    onChange={(e) =>
+                      setValues((prev) => ({
+                        ...prev,
+                        [field.id]: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+                  />
+                ) : field.type === "select" ? (
+                  <select
+                    id={`field-${field.id}`}
+                    value={val}
+                    onChange={(e) =>
+                      setValues((prev) => ({
+                        ...prev,
+                        [field.id]: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+                  >
+                    <option value="">Select an option...</option>
+                    {(field.options || []).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id={`field-${field.id}`}
+                    type={field.type || "text"}
+                    value={val}
+                    onChange={(e) =>
+                      setValues((prev) => ({
+                        ...prev,
+                        [field.id]: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Save Actions */}
+        <div className="mt-6 flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-xs text-slate-500">
+            {missingRequiredFields.length > 0
+              ? `${missingRequiredFields.length} required field(s) still empty — you can save as Draft or finish by voice.`
+              : "All required fields are filled and ready to submit."}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => handleSaveSubmission("draft")}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+            >
+              <span>Save Draft</span>
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() =>
+                handleSaveSubmission(
+                  missingRequiredFields.length === 0 ? "completed" : "draft"
+                )
+              }
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              <span>Save Submission</span>
+            </button>
+          </div>
+        </div>
+
+        {saveMessage && (
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-800">
+              <CheckCircle2 className="h-4 w-4" />
+              <span>{saveMessage}</span>
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {savedFormId && (
+                <Link
+                  href={`/forms/${savedFormId}/print`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Print / Save PDF</span>
+                </Link>
+              )}
+              <Link
+                href="/history"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+              >
+                <span>Open Saved Forms</span>
+              </Link>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
