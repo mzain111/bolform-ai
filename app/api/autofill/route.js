@@ -8,38 +8,47 @@ export const maxDuration = 60;
 const MAX_REQUEST_BYTES = 8_500_000;
 
 export async function POST(request) {
-  const session = await getServerSession();
-  if (!session) {
-    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  }
-
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (contentLength > MAX_REQUEST_BYTES) {
-    return NextResponse.json(
-      { error: "Payload is too large. Please upload a smaller image or shorter voice clip." },
-      { status: 400 }
-    );
-  }
-
-  let body;
   try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
+    const session = await getServerSession();
+    if (!session) {
+      return NextResponse.json(
+        { error: "Authentication required. Please sign in again." },
+        { status: 401 }
+      );
+    }
 
-  const parsed = autofillRequestSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      {
-        error: parsed.error.issues[0]?.message || "Invalid autofill request.",
-        details: parsed.error.flatten().fieldErrors,
-      },
-      { status: 400 }
-    );
-  }
+    const contentLength = Number(request.headers.get("content-length") || 0);
+    if (contentLength > MAX_REQUEST_BYTES) {
+      return NextResponse.json(
+        {
+          error:
+            "Payload is too large. Please upload a smaller image or shorter voice clip.",
+        },
+        { status: 400 }
+      );
+    }
 
-  try {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON payload." },
+        { status: 400 }
+      );
+    }
+
+    const parsed = autofillRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: parsed.error.issues[0]?.message || "Invalid autofill request.",
+          details: parsed.error.flatten().fieldErrors,
+        },
+        { status: 400 }
+      );
+    }
+
     const result = await autofillFormWithGemini(parsed.data);
     return NextResponse.json(result, { status: 200 });
   } catch (error) {
@@ -51,8 +60,12 @@ export async function POST(request) {
     }
     console.error("POST /api/autofill error:", error);
     return NextResponse.json(
-      { error: "Unable to process autofill request right now. Please try again." },
-      { status: 500 }
+      {
+        error:
+          error?.message ||
+          "Unexpected server error while processing autofill request.",
+      },
+      { status: error?.status || 500 }
     );
   }
 }

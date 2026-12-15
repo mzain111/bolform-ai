@@ -20,6 +20,7 @@ import {
   Square,
   Trash2,
   UploadCloud,
+  X,
 } from "lucide-react";
 import VoiceFeedbackSpeaker from "@/components/VoiceFeedbackSpeaker";
 import { FORM_TEMPLATES } from "@/config/formTemplates";
@@ -122,8 +123,10 @@ export default function FillWorkspace() {
   const [scanPreviewUrl, setScanPreviewUrl] = useState("");
   const [extractingForm, setExtractingForm] = useState(false);
 
-  // CNIC OCR input ref
+  // CNIC OCR & Recorded Audio attachment state
   const cnicFileRef = useRef(null);
+  const [selectedCnic, setSelectedCnic] = useState(null);
+  const [recordedAudio, setRecordedAudio] = useState(null);
 
   // Custom field builder inputs
   const [newFieldLabel, setNewFieldLabel] = useState("");
@@ -303,12 +306,12 @@ export default function FillWorkspace() {
   }
 
   async function submitToAutofill({
-    textTranscript = "",
-    imageBase64 = "",
-    mimeType = "image/jpeg",
-    audioBase64 = "",
-    audioMimeType = "audio/webm",
-  }) {
+    textTranscript = transcript,
+    imageBase64 = selectedCnic?.imageBase64 || "",
+    mimeType = selectedCnic?.mimeType || "image/jpeg",
+    audioBase64 = recordedAudio?.audioBase64 || "",
+    audioMimeType = recordedAudio?.audioMimeType || "audio/webm",
+  } = {}) {
     if (!fields.length) return;
     setError("");
     setIsFillingAI(true);
@@ -320,18 +323,32 @@ export default function FillWorkspace() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          transcript: textTranscript,
-          imageBase64,
-          mimeType,
-          audioBase64,
-          audioMimeType,
+          transcript: textTranscript || "",
+          audioBase64: audioBase64 || "",
+          audioMimeType: audioMimeType || "audio/webm",
+          imageBase64: imageBase64 || "",
+          mimeType: mimeType || "image/jpeg",
           formSchema: fields,
           currentFormData: values,
         }),
       });
-      const data = await response.json().catch(() => ({}));
+
+      const rawText = await response.text();
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+
       if (!response.ok) {
-        setError(data.error || "Could not autofill form fields.");
+        const detailedError =
+          data?.error ||
+          data?.message ||
+          (rawText && !rawText.trim().startsWith("<")
+            ? rawText.trim()
+            : `Autofill failed with HTTP ${response.status}.`);
+        setError(detailedError);
         return;
       }
 
@@ -340,8 +357,12 @@ export default function FillWorkspace() {
         setLastUpdatedKeys(Object.keys(data.updatedFields));
       }
       setConfirmationMessage(data.confirmationMessage || "");
-    } catch {
-      setError("Network error while contacting BolForm AI.");
+      setSelectedCnic(null);
+      setRecordedAudio(null);
+    } catch (err) {
+      setError(
+        err?.message || "Network error while contacting BolForm AI."
+      );
     } finally {
       setIsFillingAI(false);
     }
@@ -357,9 +378,17 @@ export default function FillWorkspace() {
     setError("");
     try {
       const compressed = await compressPhoto(file);
-      await submitToAutofill({
+      const attachment = {
         imageBase64: compressed.imageBase64,
         mimeType: compressed.mimeType,
+        previewUrl: compressed.previewUrl,
+        fileName: file.name || "CNIC photo",
+      };
+      setSelectedCnic(attachment);
+      await submitToAutofill({
+        textTranscript: transcript,
+        imageBase64: attachment.imageBase64,
+        mimeType: attachment.mimeType,
       });
     } catch (err) {
       setError(err?.message || "Could not process CNIC image.");
@@ -428,9 +457,15 @@ export default function FillWorkspace() {
 
         try {
           const base64Audio = await blobToBase64(blob);
-          await submitToAutofill({
+          const cleanAudioMime = actualType.split(";")[0];
+          setRecordedAudio({
             audioBase64: base64Audio,
-            audioMimeType: actualType.split(";")[0],
+            audioMimeType: cleanAudioMime,
+          });
+          await submitToAutofill({
+            textTranscript: transcript,
+            audioBase64: base64Audio,
+            audioMimeType: cleanAudioMime,
           });
         } catch (err) {
           setError(err?.message || "Failed to process audio clip.");
@@ -910,8 +945,12 @@ export default function FillWorkspace() {
           />
           <button
             type="button"
-            disabled={isFillingAI || isRecordingAudio || !transcript.trim()}
-            onClick={() => submitToAutofill({ textTranscript: transcript })}
+            disabled={
+              isFillingAI ||
+              isRecordingAudio ||
+              (!transcript.trim() && !recordedAudio && !selectedCnic)
+            }
+            onClick={() => submitToAutofill()}
             className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50"
           >
             {isFillingAI ? (
@@ -927,6 +966,39 @@ export default function FillWorkspace() {
             )}
           </button>
         </div>
+
+        {(selectedCnic || recordedAudio) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+            {selectedCnic && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-medium text-emerald-900">
+                <CreditCard className="h-3.5 w-3.5 text-emerald-700" />
+                <span>CNIC attached: {selectedCnic.fileName}</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCnic(null)}
+                  aria-label="Remove attached CNIC"
+                  className="rounded-full p-0.5 hover:bg-emerald-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            )}
+            {recordedAudio && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-medium text-indigo-900">
+                <Mic className="h-3.5 w-3.5 text-indigo-700" />
+                <span>Voice clip attached ({recordedAudio.audioMimeType})</span>
+                <button
+                  type="button"
+                  onClick={() => setRecordedAudio(null)}
+                  aria-label="Remove attached voice recording"
+                  className="rounded-full p-0.5 hover:bg-indigo-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            )}
+          </div>
+        )}
 
         {error && (
           <div
