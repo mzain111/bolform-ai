@@ -4,7 +4,9 @@ const formFieldSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, trim: true },
     label: { type: String, required: true, trim: true },
+    labelRomanUrdu: { type: String, default: "", trim: true },
     labelUrdu: { type: String, default: "", trim: true },
+    placeholder: { type: String, default: "", trim: true },
     type: {
       type: String,
       enum: ["text", "number", "date", "email", "tel", "textarea", "select"],

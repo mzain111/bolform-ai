@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Camera,
   CheckCircle2,
+  CreditCard,
   FileSpreadsheet,
   Loader2,
   Mic,
@@ -21,7 +22,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import VoiceFeedbackSpeaker from "@/components/VoiceFeedbackSpeaker";
-import { FORM_TEMPLATES } from "@/lib/templates";
+import { FORM_TEMPLATES } from "@/config/formTemplates";
 
 const FIELD_TYPES = [
   { value: "text", label: "Text" },
@@ -33,7 +34,7 @@ const FIELD_TYPES = [
   { value: "select", label: "Dropdown" },
 ];
 
-function compressFormPhoto(file) {
+function compressPhoto(file) {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -106,6 +107,9 @@ export default function FillWorkspace() {
   const [activeTemplateId, setActiveTemplateId] = useState(defaultTemplate.id);
   const [sourceType, setSourceType] = useState("template");
   const [formTitle, setFormTitle] = useState(defaultTemplate.title);
+  const [formTitleRomanUrdu, setFormTitleRomanUrdu] = useState(
+    defaultTemplate.titleRomanUrdu
+  );
   const [formTitleUrdu, setFormTitleUrdu] = useState(defaultTemplate.titleUrdu);
   const [fields, setFields] = useState(defaultTemplate.fields);
   const [values, setValues] = useState(() =>
@@ -117,6 +121,9 @@ export default function FillWorkspace() {
   const scanCameraRef = useRef(null);
   const [scanPreviewUrl, setScanPreviewUrl] = useState("");
   const [extractingForm, setExtractingForm] = useState(false);
+
+  // CNIC OCR input ref
+  const cnicFileRef = useRef(null);
 
   // Custom field builder inputs
   const [newFieldLabel, setNewFieldLabel] = useState("");
@@ -137,9 +144,10 @@ export default function FillWorkspace() {
   const audioChunksRef = useRef([]);
   const mediaStreamRef = useRef(null);
 
-  // AI Fill state
+  // AI Autofill state
   const [isFillingAI, setIsFillingAI] = useState(false);
-  const [aiMeta, setAiMeta] = useState(null);
+  const [confirmationMessage, setConfirmationMessage] = useState("");
+  const [lastUpdatedKeys, setLastUpdatedKeys] = useState([]);
   const [error, setError] = useState("");
 
   // Save Submission state
@@ -147,7 +155,6 @@ export default function FillWorkspace() {
   const [savedFormId, setSavedFormId] = useState(null);
   const [saveMessage, setSaveMessage] = useState("");
 
-  // Cleanup mic/speech on unmount
   useEffect(() => {
     return () => {
       if (recognitionRef.current) {
@@ -161,7 +168,6 @@ export default function FillWorkspace() {
     };
   }, []);
 
-  // Recording timer
   useEffect(() => {
     if (!isRecordingAudio) return;
     const timer = setInterval(() => {
@@ -181,10 +187,12 @@ export default function FillWorkspace() {
     setActiveTemplateId(template.id);
     setSourceType("template");
     setFormTitle(template.title);
-    setFormTitleUrdu(template.titleUrdu);
+    setFormTitleRomanUrdu(template.titleRomanUrdu || "");
+    setFormTitleUrdu(template.titleUrdu || "");
     setFields(template.fields);
     setValues(createEmptyValues(template.fields));
-    setAiMeta(null);
+    setConfirmationMessage("");
+    setLastUpdatedKeys([]);
     setSavedFormId(null);
     setSaveMessage("");
     setError("");
@@ -203,7 +211,7 @@ export default function FillWorkspace() {
     setSaveMessage("");
 
     try {
-      const compressed = await compressFormPhoto(file);
+      const compressed = await compressPhoto(file);
       setScanPreviewUrl(compressed.previewUrl);
 
       const response = await fetch("/api/ai/extract-form", {
@@ -223,14 +231,14 @@ export default function FillWorkspace() {
       setSourceType("scanned");
       setActiveTemplateId("scanned");
       setFormTitle(data.title || "Scanned Paper Form");
+      setFormTitleRomanUrdu("");
       setFormTitleUrdu(data.titleUrdu || "");
       setFields(data.fields || []);
       setValues(createEmptyValues(data.fields || []));
-      setAiMeta({
-        confidence: 90,
-        feedbackEnglish: `Extracted ${data.fields?.length || 0} interactive fields from your paper form. Speak now to auto-fill!`,
-        feedbackUrdu: `آپ کے کاغذی فارم سے ${data.fields?.length || 0} خانے نکال لیے گئے ہیں۔ اب بول کر پُر کریں!`,
-      });
+      setLastUpdatedKeys([]);
+      setConfirmationMessage(
+        `Aap ke paper form se ${data.fields?.length || 0} fields nikal li gayi hain. Ab bol kar ya CNIC scan kar ke form bharain. Kya yeh maloomat theek hain?`
+      );
     } catch (err) {
       setError(err?.message || "Failed to scan blank form.");
     } finally {
@@ -264,7 +272,9 @@ export default function FillWorkspace() {
     const nextField = {
       id,
       label,
-      labelUrdu: newFieldLabelUrdu.trim(),
+      labelRomanUrdu: newFieldLabelUrdu.trim(),
+      labelUrdu: "",
+      placeholder: "",
       type: newFieldType === "select" && options.length === 0 ? "text" : newFieldType,
       required: newFieldRequired,
       options,
@@ -292,7 +302,13 @@ export default function FillWorkspace() {
     });
   }
 
-  async function submitToFillAI({ textTranscript = "", audioBase64 = "", audioMimeType = "" }) {
+  async function submitToAutofill({
+    textTranscript = "",
+    imageBase64 = "",
+    mimeType = "image/jpeg",
+    audioBase64 = "",
+    audioMimeType = "audio/webm",
+  }) {
     if (!fields.length) return;
     setError("");
     setIsFillingAI(true);
@@ -300,35 +316,55 @@ export default function FillWorkspace() {
     setSaveMessage("");
 
     try {
-      const response = await fetch("/api/ai/fill-form", {
+      const response = await fetch("/api/autofill", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          fields,
-          currentValues: values,
           transcript: textTranscript,
+          imageBase64,
+          mimeType,
           audioBase64,
           audioMimeType,
+          formSchema: fields,
+          currentFormData: values,
         }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setError(data.error || "Could not fill form from voice input.");
+        setError(data.error || "Could not autofill form fields.");
         return;
       }
 
-      if (data.values && typeof data.values === "object") {
-        setValues((prev) => ({ ...prev, ...data.values }));
+      if (data.updatedFields && typeof data.updatedFields === "object") {
+        setValues((prev) => ({ ...prev, ...data.updatedFields }));
+        setLastUpdatedKeys(Object.keys(data.updatedFields));
       }
-      setAiMeta({
-        confidence: data.confidence ?? 85,
-        feedbackEnglish: data.feedbackEnglish || "",
-        feedbackUrdu: data.feedbackUrdu || "",
-      });
+      setConfirmationMessage(data.confirmationMessage || "");
     } catch {
       setError("Network error while contacting BolForm AI.");
     } finally {
       setIsFillingAI(false);
+    }
+  }
+
+  async function handleCnicUpload(file) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please select an image of a Pakistani CNIC.");
+      return;
+    }
+
+    setError("");
+    try {
+      const compressed = await compressPhoto(file);
+      await submitToAutofill({
+        imageBase64: compressed.imageBase64,
+        mimeType: compressed.mimeType,
+      });
+    } catch (err) {
+      setError(err?.message || "Could not process CNIC image.");
+    } finally {
+      if (cnicFileRef.current) cnicFileRef.current.value = "";
     }
   }
 
@@ -392,7 +428,7 @@ export default function FillWorkspace() {
 
         try {
           const base64Audio = await blobToBase64(blob);
-          await submitToFillAI({
+          await submitToAutofill({
             audioBase64: base64Audio,
             audioMimeType: actualType.split(";")[0],
           });
@@ -511,14 +547,14 @@ export default function FillWorkspace() {
 
   return (
     <div className="space-y-6">
-      {/* 3 Form Sources Panel */}
+      {/* Multi-Form Template Switcher & 3 Form Sources */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex flex-wrap gap-2">
             {[
               {
                 id: "template",
-                label: "Pre-Built Templates",
+                label: "Pakistani Form Templates (5)",
                 icon: FileSpreadsheet,
               },
               { id: "scan", label: "Scan Blank Form", icon: Camera },
@@ -546,7 +582,7 @@ export default function FillWorkspace() {
         </div>
 
         {sourceTab === "template" && (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {FORM_TEMPLATES.map((tpl) => {
               const selected =
                 sourceType === "template" && activeTemplateId === tpl.id;
@@ -567,12 +603,8 @@ export default function FillWorkspace() {
                   <h3 className="mt-1 text-sm font-bold text-slate-900">
                     {tpl.title}
                   </h3>
-                  <p
-                    dir="rtl"
-                    lang="ur"
-                    className="mt-0.5 text-right text-xs text-indigo-900"
-                  >
-                    {tpl.titleUrdu}
+                  <p className="mt-0.5 text-xs font-medium text-indigo-800">
+                    {tpl.titleRomanUrdu}
                   </p>
                   <p className="mt-1.5 text-[11px] text-slate-500">
                     {tpl.fields.length} fields
@@ -676,18 +708,17 @@ export default function FillWorkspace() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Form Title (Urdu Optional)
+                  Roman Urdu Subtitle (Optional)
                 </label>
                 <input
                   type="text"
-                  dir="rtl"
-                  value={formTitleUrdu}
+                  value={formTitleRomanUrdu}
                   onChange={(e) => {
                     setSourceType("custom");
-                    setFormTitleUrdu(e.target.value);
+                    setFormTitleRomanUrdu(e.target.value);
                   }}
-                  placeholder="اردو عنوان"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right text-sm text-slate-900"
+                  placeholder="e.g., Haspatal Form"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                 />
               </div>
             </div>
@@ -708,15 +739,14 @@ export default function FillWorkspace() {
               </div>
               <div className="sm:col-span-3">
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Urdu Label
+                  Roman Urdu Label
                 </label>
                 <input
                   type="text"
-                  dir="rtl"
                   value={newFieldLabelUrdu}
                   onChange={(e) => setNewFieldLabelUrdu(e.target.value)}
-                  placeholder="والد کا نام"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-right text-sm"
+                  placeholder="Walid ka Naam"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -773,21 +803,40 @@ export default function FillWorkspace() {
         )}
       </section>
 
-      {/* Dual Voice Input Bar */}
+      {/* Multilingual Voice, Correction & CNIC OCR Bar */}
       <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-white via-indigo-50/35 to-white p-5 shadow-xs">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              Dual Voice Input (English, اردو &amp; Roman Urdu)
+              Multilingual Voice, Correction &amp; CNIC OCR Assistant
             </h2>
             <p className="text-xs text-slate-600">
-              Speak naturally to fill multiple fields at once. Existing filled
-              answers are preserved unless you correct them.
+              Speak in English, Urdu, Roman Urdu, Punjabi, or Saraiki — or upload
+              a CNIC photo. Correct any field anytime without losing prior entries.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Mode 1: Record Voice Audio for Gemini */}
+            {/* CNIC Photo OCR */}
+            <button
+              type="button"
+              disabled={isFillingAI || isRecordingAudio}
+              onClick={() => cnicFileRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60"
+            >
+              <CreditCard className="h-4 w-4 text-emerald-700" />
+              <span>Scan CNIC (OCR)</span>
+            </button>
+            <input
+              ref={cnicFileRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(e) => handleCnicUpload(e.target.files?.[0])}
+              className="hidden"
+            />
+
+            {/* Record Voice Audio for Gemini */}
             <button
               type="button"
               disabled={isFillingAI || isDictating}
@@ -806,12 +855,12 @@ export default function FillWorkspace() {
               ) : (
                 <>
                   <Mic className="h-4 w-4" />
-                  <span>Record Voice (Gemini Audio)</span>
+                  <span>Record Voice</span>
                 </>
               )}
             </button>
 
-            {/* Mode 2: Live SpeechRecognition Dictation + Language Toggle */}
+            {/* Live SpeechRecognition Dictation + Language Toggle */}
             <div className="inline-flex items-center rounded-xl border border-slate-300 bg-white p-1">
               <select
                 aria-label="Dictation language"
@@ -836,12 +885,12 @@ export default function FillWorkspace() {
                 {isDictating ? (
                   <>
                     <MicOff className="h-3.5 w-3.5" />
-                    <span>Stop Dictation</span>
+                    <span>Stop</span>
                   </>
                 ) : (
                   <>
                     <Mic className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>Live Dictation</span>
+                    <span>Dictate</span>
                   </>
                 )}
               </button>
@@ -849,31 +898,31 @@ export default function FillWorkspace() {
           </div>
         </div>
 
-        {/* Text Transcript / Fallback Box */}
+        {/* Text Transcript / Correction Box */}
         <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
           <textarea
             rows={2}
             value={transcript}
             disabled={isFillingAI}
             onChange={(e) => setTranscript(e.target.value)}
-            placeholder='Example: "Mera naam Zain hai, age 24, phone 0300-1234567, email zain@example.com, aur severe headache hai."'
+            placeholder='Try: "Mera naam Ali hai, father ka naam Muhammad Aslam, CNIC 3520212345671, phone 03001234567" or "Naam ghalat hai, Zain likho"'
             className="w-full flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
           />
           <button
             type="button"
             disabled={isFillingAI || isRecordingAudio || !transcript.trim()}
-            onClick={() => submitToFillAI({ textTranscript: transcript })}
+            onClick={() => submitToAutofill({ textTranscript: transcript })}
             className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50"
           >
             {isFillingAI ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Filling Form...</span>
+                <span>Updating...</span>
               </>
             ) : (
               <>
                 <Sparkles className="h-4 w-4 text-indigo-300" />
-                <span>Auto-Fill with AI</span>
+                <span>Auto-Fill / Correct</span>
               </>
             )}
           </button>
@@ -889,42 +938,33 @@ export default function FillWorkspace() {
           </div>
         )}
 
-        {/* AI Feedback & Missing-Field Assistant */}
-        {(aiMeta || missingRequiredFields.length > 0) && (
+        {/* Confirmation & Missing-Field Assistant */}
+        {(confirmationMessage || missingRequiredFields.length > 0) && (
           <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2">
-                {aiMeta?.confidence !== undefined && (
-                  <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200">
-                    AI Confidence: {aiMeta.confidence}%
-                  </span>
-                )}
                 <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
                   Required: {filledRequiredCount} / {requiredFields.length}
                 </span>
+                {lastUpdatedKeys.length > 0 && (
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                    Updated {lastUpdatedKeys.length} field(s)
+                  </span>
+                )}
               </div>
 
               <VoiceFeedbackSpeaker
                 title={formTitle}
                 fields={fields}
                 values={values}
-                feedbackEnglish={aiMeta?.feedbackEnglish || ""}
-                feedbackUrdu={aiMeta?.feedbackUrdu || ""}
+                feedbackEnglish={confirmationMessage}
+                feedbackUrdu=""
               />
             </div>
 
-            {aiMeta?.feedbackEnglish && (
-              <p className="mt-2.5 text-xs leading-relaxed text-slate-700">
-                {aiMeta.feedbackEnglish}
-              </p>
-            )}
-            {aiMeta?.feedbackUrdu && (
-              <p
-                dir="rtl"
-                lang="ur"
-                className="mt-1.5 text-right text-sm leading-7 text-indigo-950"
-              >
-                {aiMeta.feedbackUrdu}
+            {confirmationMessage && (
+              <p className="mt-2.5 rounded-lg bg-indigo-50/70 px-3 py-2 text-sm font-medium text-indigo-950">
+                {confirmationMessage}
               </p>
             )}
 
@@ -958,13 +998,15 @@ export default function FillWorkspace() {
         <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-xl font-bold text-slate-900">{formTitle}</h2>
-            {formTitleUrdu && (
-              <p
-                dir="rtl"
-                lang="ur"
-                className="mt-0.5 text-right text-sm font-medium text-indigo-800 sm:text-left"
-              >
-                {formTitleUrdu}
+            {(formTitleRomanUrdu || formTitleUrdu) && (
+              <p className="mt-0.5 text-xs font-medium text-indigo-800">
+                {formTitleRomanUrdu}
+                {formTitleRomanUrdu && formTitleUrdu ? " • " : ""}
+                {formTitleUrdu && (
+                  <span dir="rtl" lang="ur">
+                    {formTitleUrdu}
+                  </span>
+                )}
               </p>
             )}
           </div>
@@ -973,7 +1015,8 @@ export default function FillWorkspace() {
             type="button"
             onClick={() => {
               setValues(createEmptyValues(fields));
-              setAiMeta(null);
+              setConfirmationMessage("");
+              setLastUpdatedKeys([]);
               setSavedFormId(null);
               setSaveMessage("");
             }}
@@ -988,6 +1031,7 @@ export default function FillWorkspace() {
           {fields.map((field) => {
             const val = values[field.id] ?? "";
             const isMissingRequired = field.required && !String(val).trim();
+            const wasJustUpdated = lastUpdatedKeys.includes(field.id);
 
             return (
               <div
@@ -995,9 +1039,11 @@ export default function FillWorkspace() {
                 className={`rounded-xl border p-3.5 transition-colors ${
                   field.type === "textarea" ? "sm:col-span-2" : ""
                 } ${
-                  isMissingRequired
-                    ? "border-amber-300 bg-amber-50/40"
-                    : "border-slate-200 bg-slate-50/40"
+                  wasJustUpdated
+                    ? "border-emerald-400 bg-emerald-50/40"
+                    : isMissingRequired
+                      ? "border-amber-300 bg-amber-50/40"
+                      : "border-slate-200 bg-slate-50/40"
                 }`}
               >
                 <div className="mb-1.5 flex items-start justify-between gap-2">
@@ -1005,17 +1051,13 @@ export default function FillWorkspace() {
                     htmlFor={`field-${field.id}`}
                     className="block text-xs font-bold text-slate-800"
                   >
-                    {field.label}
+                    <span>{field.label}</span>
                     {field.required && (
                       <span className="ml-1 text-red-600">*</span>
                     )}
-                    {field.labelUrdu && (
-                      <span
-                        dir="rtl"
-                        lang="ur"
-                        className="ml-2 font-medium text-indigo-800"
-                      >
-                        ({field.labelUrdu})
+                    {field.labelRomanUrdu && (
+                      <span className="ml-1.5 font-medium text-indigo-700">
+                        ({field.labelRomanUrdu})
                       </span>
                     )}
                   </label>
@@ -1037,13 +1079,14 @@ export default function FillWorkspace() {
                     id={`field-${field.id}`}
                     rows={3}
                     value={val}
+                    placeholder={field.placeholder || ""}
                     onChange={(e) =>
                       setValues((prev) => ({
                         ...prev,
                         [field.id]: e.target.value,
                       }))
                     }
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none"
                   />
                 ) : field.type === "select" ? (
                   <select
@@ -1057,7 +1100,9 @@ export default function FillWorkspace() {
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
                   >
-                    <option value="">Select an option...</option>
+                    <option value="">
+                      {field.placeholder || "Select an option..."}
+                    </option>
                     {(field.options || []).map((opt) => (
                       <option key={opt} value={opt}>
                         {opt}
@@ -1069,13 +1114,14 @@ export default function FillWorkspace() {
                     id={`field-${field.id}`}
                     type={field.type || "text"}
                     value={val}
+                    placeholder={field.placeholder || ""}
                     onChange={(e) =>
                       setValues((prev) => ({
                         ...prev,
                         [field.id]: e.target.value,
                       }))
                     }
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none"
                   />
                 )}
               </div>

@@ -1,0 +1,465 @@
+export type FormFieldType =
+  | "text"
+  | "number"
+  | "date"
+  | "email"
+  | "tel"
+  | "textarea"
+  | "select";
+
+export interface FormFieldConfig {
+  id: string;
+  label: string;
+  labelRomanUrdu: string;
+  labelUrdu?: string;
+  placeholder: string;
+  type: FormFieldType;
+  required: boolean;
+  options?: string[];
+}
+
+export interface FormTemplateConfig {
+  id: string;
+  title: string;
+  titleRomanUrdu: string;
+  titleUrdu: string;
+  category: string;
+  description: string;
+  fields: FormFieldConfig[];
+}
+
+export const FORM_TEMPLATES: FormTemplateConfig[] = [
+  {
+    id: "hospital-opd",
+    title: "Hospital / OPD Slip",
+    titleRomanUrdu: "Haspatal OPD Parchi",
+    titleUrdu: "ہسپتال او پی ڈی پرچی",
+    category: "Healthcare",
+    description:
+      "Patient slip for OPD registration, CNIC, department, and symptoms.",
+    fields: [
+      {
+        id: "patientName",
+        label: "Patient Name",
+        labelRomanUrdu: "Mareez ka Naam",
+        labelUrdu: "مریض کا نام",
+        placeholder: "e.g., Muhammad Ali",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "fatherOrHusbandName",
+        label: "Father / Husband Name",
+        labelRomanUrdu: "Walid / Shohar ka Naam",
+        labelUrdu: "والد / شوہر کا نام",
+        placeholder: "e.g., Muhammad Aslam",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "age",
+        label: "Age (Years)",
+        labelRomanUrdu: "Umar (Saal)",
+        labelUrdu: "عمر",
+        placeholder: "e.g., 32",
+        type: "number",
+        required: true,
+      },
+      {
+        id: "gender",
+        label: "Gender",
+        labelRomanUrdu: "Jins",
+        labelUrdu: "جنس",
+        placeholder: "Select gender",
+        type: "select",
+        required: true,
+        options: ["Male", "Female", "Other"],
+      },
+      {
+        id: "cnic",
+        label: "CNIC Number",
+        labelRomanUrdu: "Shanakhti Card Number",
+        labelUrdu: "شناختی کارڈ نمبر",
+        placeholder: "e.g., 35202-1234567-1",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "phone",
+        label: "Mobile Number",
+        labelRomanUrdu: "Mobile Phone Number",
+        labelUrdu: "موبائل نمبر",
+        placeholder: "e.g., 0300-1234567",
+        type: "tel",
+        required: true,
+      },
+      {
+        id: "department",
+        label: "OPD Department",
+        labelRomanUrdu: "Shoba / Department",
+        labelUrdu: "شعبہ",
+        placeholder: "Select department",
+        type: "select",
+        required: true,
+        options: ["General OPD", "Cardiology", "ENT", "Pediatrics"],
+      },
+      {
+        id: "symptoms",
+        label: "Symptoms & Complaint",
+        labelRomanUrdu: "Bimari ki Alamat",
+        labelUrdu: "علامات",
+        placeholder: "e.g., Bukhar aur galay mein dard",
+        type: "textarea",
+        required: true,
+      },
+    ],
+  },
+  {
+    id: "university-admission",
+    title: "University Admission Form",
+    titleRomanUrdu: "University Dakhla Form",
+    titleUrdu: "یونیورسٹی داخلہ فارم",
+    category: "Education",
+    description:
+      "Student intake form with CNIC, degree program, Matric & Inter marks.",
+    fields: [
+      {
+        id: "studentName",
+        label: "Student Name",
+        labelRomanUrdu: "Talib-e-Ilm ka Naam",
+        labelUrdu: "طالب علم کا نام",
+        placeholder: "e.g., Zainab Tariq",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "fatherName",
+        label: "Father Name",
+        labelRomanUrdu: "Walid ka Naam",
+        labelUrdu: "والد کا نام",
+        placeholder: "e.g., Tariq Mehmood",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "cnic",
+        label: "CNIC / B-Form Number",
+        labelRomanUrdu: "Shanakhti Card / B-Form",
+        labelUrdu: "شناختی کارڈ / ب فارم",
+        placeholder: "e.g., 35201-7654321-2",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "phone",
+        label: "Mobile Number",
+        labelRomanUrdu: "Phone Number",
+        labelUrdu: "فون نمبر",
+        placeholder: "e.g., 0321-9876543",
+        type: "tel",
+        required: true,
+      },
+      {
+        id: "email",
+        label: "Email Address",
+        labelRomanUrdu: "Email Pata",
+        labelUrdu: "ای میل",
+        placeholder: "e.g., student@example.com",
+        type: "email",
+        required: true,
+      },
+      {
+        id: "program",
+        label: "Degree Program",
+        labelRomanUrdu: "Degree Program",
+        labelUrdu: "ڈگری پروگرام",
+        placeholder: "Select program",
+        type: "select",
+        required: true,
+        options: ["BS AI", "BS CS", "BBA", "Robotics"],
+      },
+      {
+        id: "matricMarks",
+        label: "Matric / O-Level Marks",
+        labelRomanUrdu: "Matric ke Number",
+        labelUrdu: "میٹرک کے نمبر",
+        placeholder: "e.g., 980",
+        type: "number",
+        required: true,
+      },
+      {
+        id: "interMarks",
+        label: "Inter / A-Level Marks",
+        labelRomanUrdu: "Inter ke Number",
+        labelUrdu: "انٹر کے نمبر",
+        placeholder: "e.g., 945",
+        type: "number",
+        required: true,
+      },
+      {
+        id: "city",
+        label: "City",
+        labelRomanUrdu: "Shehar / Pind",
+        labelUrdu: "شہر",
+        placeholder: "e.g., Multan",
+        type: "text",
+        required: true,
+      },
+    ],
+  },
+  {
+    id: "govt-complaint",
+    title: "Govt / WASA / Police Complaint",
+    titleRomanUrdu: "Sarkari / WASA / Police Shikayat",
+    titleUrdu: "سرکاری / واسا / پولیس شکایت",
+    category: "Citizen Services",
+    description:
+      "Public complaint registration for WASA, Police, LESCO, or Municipal.",
+    fields: [
+      {
+        id: "complainantName",
+        label: "Complainant Name",
+        labelRomanUrdu: "Shikayat Kuninda ka Naam",
+        labelUrdu: "شکایت کنندہ کا نام",
+        placeholder: "e.g., Bilal Ahmed",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "cnic",
+        label: "CNIC Number",
+        labelRomanUrdu: "Shanakhti Card Number",
+        labelUrdu: "شناختی کارڈ نمبر",
+        placeholder: "e.g., 36302-1122334-5",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "phone",
+        label: "Mobile Number",
+        labelRomanUrdu: "Rabta Number",
+        labelUrdu: "رابطہ نمبر",
+        placeholder: "e.g., 0333-4567890",
+        type: "tel",
+        required: true,
+      },
+      {
+        id: "authority",
+        label: "Authority / Department",
+        labelRomanUrdu: "Mutaliqa Idara",
+        labelUrdu: "متعلقہ ادارہ",
+        placeholder: "Select authority",
+        type: "select",
+        required: true,
+        options: ["WASA", "Police", "LESCO", "Municipal"],
+      },
+      {
+        id: "areaAddress",
+        label: "Area / Street Address",
+        labelRomanUrdu: "Ilaqa aur Pata",
+        labelUrdu: "علاقہ اور پتہ",
+        placeholder: "e.g., Street 4, Gulgasht Colony, Multan",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "complaintCategory",
+        label: "Complaint Category",
+        labelRomanUrdu: "Shikayat ki Qisam",
+        labelUrdu: "شکایت کی قسم",
+        placeholder: "e.g., Water Supply / Streetlight / Theft",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "incidentDetails",
+        label: "Incident Details",
+        labelRomanUrdu: "Waqia ki Mukammal Tafseel",
+        labelUrdu: "واقعہ کی تفصیل",
+        placeholder: "Describe what happened and since when...",
+        type: "textarea",
+        required: true,
+      },
+    ],
+  },
+  {
+    id: "bank-account",
+    title: "Bank Account Opening",
+    titleRomanUrdu: "Bank Khata Kholnay ka Form",
+    titleUrdu: "بینک اکاؤنٹ کھولنے کا فارم",
+    category: "Banking",
+    description:
+      "Customer account opening form for Current, Savings, or Asaan Account.",
+    fields: [
+      {
+        id: "fullName",
+        label: "Full Name (as per CNIC)",
+        labelRomanUrdu: "Pura Naam (CNIC ke Mutabiq)",
+        labelUrdu: "پورا نام",
+        placeholder: "e.g., Usman Ghani",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "fatherName",
+        label: "Father Name",
+        labelRomanUrdu: "Walid ka Naam",
+        labelUrdu: "والد کا نام",
+        placeholder: "e.g., Abdul Ghani",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "cnic",
+        label: "CNIC Number",
+        labelRomanUrdu: "Shanakhti Card Number",
+        labelUrdu: "شناختی کارڈ نمبر",
+        placeholder: "e.g., 37405-9988776-3",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "phone",
+        label: "Registered Mobile Number",
+        labelRomanUrdu: "Mobile Number",
+        labelUrdu: "موبائل نمبر",
+        placeholder: "e.g., 0345-1122334",
+        type: "tel",
+        required: true,
+      },
+      {
+        id: "occupation",
+        label: "Occupation / Business",
+        labelRomanUrdu: "Pesha / Karobar",
+        labelUrdu: "پیشہ / کاروبار",
+        placeholder: "e.g., Software Engineer / Shopkeeper",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "monthlyIncome",
+        label: "Monthly Income (PKR)",
+        labelRomanUrdu: "Mahana Amdani (Rupees)",
+        labelUrdu: "ماہانہ آمدنی",
+        placeholder: "e.g., 120000",
+        type: "number",
+        required: true,
+      },
+      {
+        id: "accountType",
+        label: "Account Type",
+        labelRomanUrdu: "Account ki Qisam",
+        labelUrdu: "اکاؤنٹ کی قسم",
+        placeholder: "Select account type",
+        type: "select",
+        required: true,
+        options: ["Current", "Savings", "Asaan Account"],
+      },
+      {
+        id: "address",
+        label: "Residential Address",
+        labelRomanUrdu: "Rihaishi Pata",
+        labelUrdu: "رہائشی پتہ",
+        placeholder: "e.g., House 12, Block B, Johar Town, Lahore",
+        type: "textarea",
+        required: true,
+      },
+    ],
+  },
+  {
+    id: "job-application",
+    title: "Job Application Form",
+    titleRomanUrdu: "Naukri ki Darkhwast Form",
+    titleUrdu: "ملازمت کی درخواست فارم",
+    category: "Career",
+    description:
+      "Employment application with CNIC, qualification, experience, and skills.",
+    fields: [
+      {
+        id: "applicantName",
+        label: "Applicant Full Name",
+        labelRomanUrdu: "Umeedwar ka Naam",
+        labelUrdu: "امیدوار کا نام",
+        placeholder: "e.g., Zain Malik",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "fatherName",
+        label: "Father Name",
+        labelRomanUrdu: "Walid ka Naam",
+        labelUrdu: "والد کا نام",
+        placeholder: "e.g., Malik Imran",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "cnic",
+        label: "CNIC Number",
+        labelRomanUrdu: "Shanakhti Card Number",
+        labelUrdu: "شناختی کارڈ نمبر",
+        placeholder: "e.g., 35202-5544332-1",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "phone",
+        label: "Mobile Number",
+        labelRomanUrdu: "Mobile Number",
+        labelUrdu: "موبائل نمبر",
+        placeholder: "e.g., 0301-2233445",
+        type: "tel",
+        required: true,
+      },
+      {
+        id: "email",
+        label: "Email Address",
+        labelRomanUrdu: "Email Pata",
+        labelUrdu: "ای میل",
+        placeholder: "e.g., zain@example.com",
+        type: "email",
+        required: true,
+      },
+      {
+        id: "positionApplied",
+        label: "Position Applied For",
+        labelRomanUrdu: "Kis Ohday ke Liye Darkhwast Hai",
+        labelUrdu: "مطلوبہ عہدہ",
+        placeholder: "e.g., Full-Stack Developer",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "qualification",
+        label: "Highest Qualification",
+        labelRomanUrdu: "Taleem / Qualification",
+        labelUrdu: "تعلیم",
+        placeholder: "e.g., BS Artificial Intelligence",
+        type: "text",
+        required: true,
+      },
+      {
+        id: "experienceYears",
+        label: "Experience (Years)",
+        labelRomanUrdu: "Tajurba (Saal)",
+        labelUrdu: "تجربہ (سال)",
+        placeholder: "e.g., 2",
+        type: "number",
+        required: true,
+      },
+      {
+        id: "skills",
+        label: "Key Skills",
+        labelRomanUrdu: "Aham Maharat / Skills",
+        labelUrdu: "اہم مہارتیں",
+        placeholder: "e.g., Next.js, Python, MongoDB, Gemini AI",
+        type: "textarea",
+        required: true,
+      },
+    ],
+  },
+];
+
+export function getTemplateById(templateId: string): FormTemplateConfig | null {
+  return FORM_TEMPLATES.find((t) => t.id === templateId) || null;
+}
