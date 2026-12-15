@@ -53,8 +53,11 @@ export async function POST(request) {
     }
     console.error("POST /api/ai/extract-form error:", error);
     return NextResponse.json(
-      { error: "Unable to extract fields from this form right now." },
-      { status: 500 }
+      {
+        error:
+          error?.message || "Unable to extract fields from this form right now.",
+      },
+      { status: error?.status || 500 }
     );
   }
 }

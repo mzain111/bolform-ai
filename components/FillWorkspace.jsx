@@ -35,6 +35,24 @@ const FIELD_TYPES = [
   { value: "select", label: "Dropdown" },
 ];
 
+function renderScaledJpeg(img, maxDim, quality) {
+  const longestSide = Math.max(img.width, img.height);
+  const scale = longestSide > maxDim ? maxDim / longestSide : 1;
+  const width = Math.max(1, Math.round(img.width * scale));
+  const height = Math.max(1, Math.round(img.height * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas context unavailable.");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  return canvas.toDataURL("image/jpeg", quality);
+}
+
 function compressPhoto(file) {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -42,25 +60,22 @@ function compressPhoto(file) {
 
     img.onload = () => {
       try {
-        const maxWidth = 1024;
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const width = Math.max(1, Math.round(img.width * scale));
-        const height = Math.max(1, Math.round(img.height * scale));
+        let dataUrl = renderScaledJpeg(img, 1024, 0.75);
+        let base64 = dataUrl.split(",")[1] || "";
 
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) throw new Error("Canvas context unavailable.");
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
+        // Ensure Base64 payload stays under ~250 KB for fast serverless uploads
+        if (base64.length > 330_000) {
+          dataUrl = renderScaledJpeg(img, 900, 0.65);
+          base64 = dataUrl.split(",")[1] || "";
+        }
+        if (base64.length > 330_000) {
+          dataUrl = renderScaledJpeg(img, 760, 0.55);
+          base64 = dataUrl.split(",")[1] || "";
+        }
 
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
-        const commaIdx = dataUrl.indexOf(",");
         URL.revokeObjectURL(objectUrl);
         resolve({
-          imageBase64: commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : dataUrl,
+          imageBase64: base64.trim(),
           mimeType: "image/jpeg",
           previewUrl: dataUrl,
         });
@@ -225,9 +240,22 @@ export default function FillWorkspace() {
           mimeType: compressed.mimeType,
         }),
       });
-      const data = await response.json().catch(() => ({}));
+      const rawText = await response.text();
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+
       if (!response.ok) {
-        setError(data.error || "Could not extract fields from this form photo.");
+        const detailedError =
+          data?.error ||
+          data?.message ||
+          (rawText && !rawText.trim().startsWith("<")
+            ? rawText.trim()
+            : `Form extraction failed (HTTP ${response.status}).`);
+        setError(detailedError);
         return;
       }
 
