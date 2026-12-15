@@ -7,8 +7,10 @@ import {
   Camera,
   CheckCircle2,
   CreditCard,
+  Download,
   FileSpreadsheet,
   Loader2,
+  MessageCircle,
   Mic,
   MicOff,
   Plus,
@@ -24,6 +26,7 @@ import {
 } from "lucide-react";
 import VoiceFeedbackSpeaker from "@/components/VoiceFeedbackSpeaker";
 import { FORM_TEMPLATES } from "@/config/formTemplates";
+import { buildWhatsAppShareUrl, downloadFormPdf } from "@/lib/exportUtils";
 
 const FIELD_TYPES = [
   { value: "text", label: "Text" },
@@ -1238,6 +1241,36 @@ export default function FillWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                downloadFormPdf({
+                  title: formTitle,
+                  subtitle: formTitleRomanUrdu,
+                  fields,
+                  values,
+                  status:
+                    missingRequiredFields.length === 0 ? "completed" : "draft",
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <Download className="h-4 w-4 text-indigo-600" />
+              <span>Download PDF</span>
+            </button>
+            <a
+              href={buildWhatsAppShareUrl({
+                title: formTitle,
+                fields,
+                values,
+              })}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-sm font-semibold text-emerald-900 hover:bg-emerald-100"
+            >
+              <MessageCircle className="h-4 w-4 text-emerald-700" />
+              <span>WhatsApp</span>
+            </a>
             <button
               type="button"
               disabled={saving}

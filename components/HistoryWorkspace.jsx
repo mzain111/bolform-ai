@@ -8,6 +8,7 @@ import {
   FileText,
   History,
   Loader2,
+  MessageCircle,
   Pencil,
   Printer,
   Save,
@@ -16,6 +17,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { buildWhatsAppShareUrl, downloadFormPdf } from "@/lib/exportUtils";
 
 const SOURCE_TABS = [
   { id: "all", label: "All Forms" },
@@ -320,12 +322,42 @@ export default function HistoryWorkspace() {
                       <Download className="h-3.5 w-3.5" />
                       <span>JSON</span>
                     </button>
-                    <Link
-                      href={`/forms/${form._id}/print`}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadFormPdf({
+                          title: form.title,
+                          subtitle: form.titleUrdu,
+                          fields: form.fields || [],
+                          values: form.values || {},
+                          status: form.status || "completed",
+                          submittedAt: form.createdAt,
+                        })
+                      }
                       className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                     >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>PDF</span>
+                    </button>
+                    <a
+                      href={buildWhatsAppShareUrl({
+                        title: form.title,
+                        fields: form.fields || [],
+                        values: form.values || {},
+                      })}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>WhatsApp</span>
+                    </a>
+                    <Link
+                      href={`/forms/${form._id}/print`}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                    >
                       <Printer className="h-3.5 w-3.5" />
-                      <span>Print / PDF</span>
+                      <span>Print</span>
                     </Link>
                   </div>
 
