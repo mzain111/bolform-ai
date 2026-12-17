@@ -85,6 +85,10 @@ export async function POST(request) {
       values: data.values,
       status: data.status,
       aiMetadata: data.aiMetadata ?? null,
+      completionTimeSeconds:
+        typeof data.completionTimeSeconds === "number"
+          ? Math.round(data.completionTimeSeconds)
+          : null,
     });
 
     return NextResponse.json({ form: submission.toObject() }, { status: 201 });

@@ -1,8 +1,14 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --background: #f8fafc;
   --foreground: #0f172a;
+}
+
+.dark {
+  --background: #020617;
+  --foreground: #f1f5f9;
 }
 
 @theme inline {
@@ -15,6 +21,12 @@
 body {
   background: var(--background);
   color: var(--foreground);
+}
+
+.urdu-text {
+  direction: rtl;
+  line-height: 1.9;
+  font-feature-settings: "kern" 1, "liga" 1;
 }
 
 @media print {

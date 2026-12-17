@@ -100,27 +100,44 @@ async function PrintableFormContent({ paramsPromise }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {(form.fields || []).map((field, idx) => (
-                <tr key={field.id} className="align-top">
-                  <td className="py-3 px-3 font-mono text-slate-500">
-                    {idx + 1}
-                  </td>
-                  <td className="py-3 px-3">
-                    <p className="font-semibold text-slate-900">
-                      {field.label}
-                      {field.required ? " *" : ""}
-                    </p>
-                    {field.labelUrdu && (
-                      <p dir="rtl" lang="ur" className="text-xs text-slate-600">
-                        {field.labelUrdu}
+              {(form.fields || []).map((field, idx) => {
+                const rawVal = form.values?.[field.id];
+                const displayVal =
+                  field.type === "checkbox"
+                    ? rawVal === true || String(rawVal).toLowerCase() === "yes"
+                      ? "Yes"
+                      : rawVal === false || String(rawVal).toLowerCase() === "no"
+                        ? "No"
+                        : rawVal || "—"
+                    : rawVal || "—";
+
+                return (
+                  <tr key={field.id} className="align-top">
+                    <td className="py-3 px-3 font-mono text-slate-500">
+                      {idx + 1}
+                    </td>
+                    <td className="py-3 px-3">
+                      {field.section && (
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                          {field.section}
+                        </p>
+                      )}
+                      <p className="font-semibold text-slate-900">
+                        {field.label}
+                        {field.required ? " *" : ""}
                       </p>
-                    )}
-                  </td>
-                  <td className="py-3 px-3 font-medium text-slate-900 whitespace-pre-wrap">
-                    {form.values?.[field.id] || "—"}
-                  </td>
-                </tr>
-              ))}
+                      {field.labelUrdu && (
+                        <p dir="rtl" lang="ur" className="text-xs text-slate-600">
+                          {field.labelUrdu}
+                        </p>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 font-medium text-slate-900 whitespace-pre-wrap">
+                      {displayVal}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </section>

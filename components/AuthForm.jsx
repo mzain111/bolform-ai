@@ -84,12 +84,12 @@ export default function AuthForm({ mode }) {
   }
 
   return (
-    <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+    <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-8">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
           {isRegister ? "Create your BolForm AI account" : "Welcome back"}
         </h1>
-        <p className="mt-1.5 text-sm text-slate-600">
+        <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
           {isRegister
             ? "Start filling forms by voice in English, Urdu, or Roman Urdu."
             : "Sign in to access your smart form workspace and saved submissions."}
@@ -99,9 +99,9 @@ export default function AuthForm({ mode }) {
       {error && (
         <div
           role="alert"
-          className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800"
+          className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-200"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
           <span>{error}</span>
         </div>
       )}
@@ -111,7 +111,7 @@ export default function AuthForm({ mode }) {
           <div>
             <label
               htmlFor="name"
-              className="mb-1.5 block text-sm font-medium text-slate-700"
+              className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
             >
               Full Name
             </label>
@@ -126,7 +126,7 @@ export default function AuthForm({ mode }) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Zain"
-                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
             </div>
           </div>
@@ -135,7 +135,7 @@ export default function AuthForm({ mode }) {
         <div>
           <label
             htmlFor="email"
-            className="mb-1.5 block text-sm font-medium text-slate-700"
+            className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
           >
             Email Address
           </label>
@@ -150,7 +150,7 @@ export default function AuthForm({ mode }) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@example.com"
-              className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+              className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
         </div>
@@ -158,7 +158,7 @@ export default function AuthForm({ mode }) {
         <div>
           <label
             htmlFor="password"
-            className="mb-1.5 block text-sm font-medium text-slate-700"
+            className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200"
           >
             Password
           </label>
@@ -173,7 +173,7 @@ export default function AuthForm({ mode }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={isRegister ? "At least 8 characters" : "Enter your password"}
-              className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+              className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             <button
               type="button"
@@ -206,13 +206,13 @@ export default function AuthForm({ mode }) {
         </button>
       </form>
 
-      <p className="mt-6 text-center text-sm text-slate-600">
+      <p className="mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
         {isRegister ? (
           <>
             Already have an account?{" "}
             <Link
               href="/login"
-              className="font-semibold text-indigo-700 hover:underline"
+              className="font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
             >
               Sign in
             </Link>
@@ -222,7 +222,7 @@ export default function AuthForm({ mode }) {
             New to BolForm AI?{" "}
             <Link
               href="/register"
-              className="font-semibold text-indigo-700 hover:underline"
+              className="font-semibold text-indigo-700 hover:underline dark:text-indigo-400"
             >
               Create an account
             </Link>

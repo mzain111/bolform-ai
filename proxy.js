@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth";
 
-const PROTECTED_PREFIXES = ["/fill", "/history", "/forms"];
+const PROTECTED_PREFIXES = ["/fill", "/history", "/forms", "/analytics"];
 const AUTH_PATHS = ["/login", "/register"];
 
 export async function proxy(request) {
@@ -38,6 +38,7 @@ export const config = {
     "/fill/:path*",
     "/history/:path*",
     "/forms/:path*",
+    "/analytics/:path*",
     "/login",
     "/register",
   ],

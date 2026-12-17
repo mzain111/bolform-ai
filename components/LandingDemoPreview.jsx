@@ -46,21 +46,21 @@ export default function LandingDemoPreview() {
     DEMO_SCENARIOS.find((s) => s.id === selectedId) || DEMO_SCENARIOS[0];
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/70">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-lg shadow-slate-200/70 dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5 dark:border-slate-800">
         <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-indigo-700">
+            <p className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
               Interactive Voice Preview
             </p>
-            <p className="text-xs text-slate-500">Click a speech sample below</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">Click a speech sample below</p>
           </div>
         </div>
 
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950">
           {DEMO_SCENARIOS.map((scenario) => (
             <button
               key={scenario.id}
@@ -69,7 +69,7 @@ export default function LandingDemoPreview() {
               className={`rounded-md px-2.5 py-1 transition-colors ${
                 selectedId === scenario.id
                   ? "bg-indigo-600 text-white"
-                  : "text-slate-600 hover:text-slate-900"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
               }`}
             >
               {scenario.badge}
@@ -78,12 +78,12 @@ export default function LandingDemoPreview() {
         </div>
       </div>
 
-      <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3.5">
-        <div className="flex items-center gap-2 text-xs font-semibold text-indigo-800">
+      <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/60 p-3.5 dark:border-indigo-900/50 dark:bg-indigo-950/40">
+        <div className="flex items-center gap-2 text-xs font-semibold text-indigo-800 dark:text-indigo-300">
           <Mic className="h-3.5 w-3.5" />
           <span>Spoken Input ({active.badge})</span>
         </div>
-        <p className="mt-1.5 text-sm font-medium italic text-slate-800">
+        <p className="mt-1.5 text-sm font-medium italic text-slate-800 dark:text-slate-200">
           {active.speech}
         </p>
       </div>
@@ -94,18 +94,20 @@ export default function LandingDemoPreview() {
             key={field.label}
             className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs ${
               field.filled
-                ? "border-slate-200 bg-slate-50/70"
-                : "border-amber-300 bg-amber-50/70"
+                ? "border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/60"
+                : "border-amber-300 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/30"
             }`}
           >
-            <span className="font-medium text-slate-600">{field.label}</span>
+            <span className="font-medium text-slate-600 dark:text-slate-400">{field.label}</span>
             <span
               className={`inline-flex items-center gap-1 font-semibold ${
-                field.filled ? "text-slate-900" : "text-amber-800"
+                field.filled
+                  ? "text-slate-900 dark:text-slate-100"
+                  : "text-amber-800 dark:text-amber-300"
               }`}
             >
               {field.filled && (
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
               )}
               {field.value}
             </span>
@@ -113,12 +115,12 @@ export default function LandingDemoPreview() {
         ))}
       </div>
 
-      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-        <p className="font-medium text-slate-800">{active.feedbackEn}</p>
+      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950">
+        <p className="font-medium text-slate-800 dark:text-slate-200">{active.feedbackEn}</p>
         <p
           dir="rtl"
           lang="ur"
-          className="mt-1 text-right text-sm leading-6 text-indigo-900"
+          className="urdu-text mt-1 text-right text-sm text-indigo-900 dark:text-indigo-300"
         >
           {active.feedbackUr}
         </p>

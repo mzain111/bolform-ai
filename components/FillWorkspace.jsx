@@ -5,11 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
+  Bot,
   Camera,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
+  FileImage,
   FileSpreadsheet,
   Languages,
   Loader2,
@@ -19,20 +24,29 @@ import {
   Plus,
   Printer,
   RotateCcw,
+  RotateCw,
   Save,
+  Send,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
   UploadCloud,
+  Volume2,
   Wand2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
+import { usePreferences } from "@/components/PreferencesProvider";
 import VoiceFeedbackSpeaker from "@/components/VoiceFeedbackSpeaker";
 import { FORM_TEMPLATES } from "@/config/formTemplates";
 import { buildWhatsAppShareUrl, downloadFormPdf } from "@/lib/exportUtils";
-import { detectFormValidationIssues } from "@/lib/formatters";
+import {
+  detectFormValidationIssues,
+  maskSensitiveValue,
+} from "@/lib/formatters";
 
 const FIELD_TYPES = [
   { value: "text", label: "Text" },
@@ -42,7 +56,105 @@ const FIELD_TYPES = [
   { value: "tel", label: "Phone" },
   { value: "textarea", label: "Long Text" },
   { value: "select", label: "Dropdown" },
+  { value: "checkbox", label: "Checkbox (Yes/No)" },
 ];
+
+/**
+ * Estimates image brightness and sharpness (Laplacian variance) on a downscaled canvas.
+ * Falls back gracefully if image decoding or canvas inspection fails.
+ */
+function analyzeImageQuality(file) {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    img.onload = () => {
+      try {
+        const longestSide = Math.max(img.width, img.height);
+        const scale = longestSide > 240 ? 240 / longestSide : 1;
+        const w = Math.max(8, Math.round(img.width * scale));
+        const h = Math.max(8, Math.round(img.height * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve({ ok: true, issues: [] });
+          return;
+        }
+
+        ctx.drawImage(img, 0, 0, w, h);
+        const { data } = ctx.getImageData(0, 0, w, h);
+        const gray = new Float32Array(w * h);
+        let sumBrightness = 0;
+
+        for (let i = 0; i < w * h; i += 1) {
+          const offset = i * 4;
+          const lum =
+            0.299 * data[offset] +
+            0.587 * data[offset + 1] +
+            0.114 * data[offset + 2];
+          gray[i] = lum;
+          sumBrightness += lum;
+        }
+
+        const avgBrightness = sumBrightness / (w * h);
+        let lapSum = 0;
+        let lapSqSum = 0;
+        let count = 0;
+
+        for (let y = 1; y < h - 1; y += 1) {
+          for (let x = 1; x < w - 1; x += 1) {
+            const idx = y * w + x;
+            const lap =
+              4 * gray[idx] -
+              gray[idx - 1] -
+              gray[idx + 1] -
+              gray[idx - w] -
+              gray[idx + w];
+            lapSum += lap;
+            lapSqSum += lap * lap;
+            count += 1;
+          }
+        }
+
+        const meanLap = count > 0 ? lapSum / count : 0;
+        const sharpnessScore =
+          count > 0 ? lapSqSum / count - meanLap * meanLap : 100;
+
+        const issues = [];
+        if (avgBrightness < 55) {
+          issues.push("dark / underexposed lighting");
+        } else if (avgBrightness > 238) {
+          issues.push("overexposed / washed-out glare");
+        }
+        if (sharpnessScore < 45) {
+          issues.push("blurry or out-of-focus edges");
+        }
+
+        URL.revokeObjectURL(objectUrl);
+        resolve({
+          ok: issues.length === 0,
+          avgBrightness: Math.round(avgBrightness),
+          sharpnessScore: Math.round(sharpnessScore),
+          issues,
+        });
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve({ ok: true, issues: [] });
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve({ ok: true, issues: [] });
+    };
+
+    img.src = objectUrl;
+  });
+}
 
 function renderScaledJpeg(img, maxDim, quality) {
   const longestSide = Math.max(img.width, img.height);
@@ -126,6 +238,9 @@ function createEmptyValues(fields) {
 
 export default function FillWorkspace() {
   const defaultTemplate = FORM_TEMPLATES[0];
+  const { uiLang } = usePreferences();
+  const isUrduUI = uiLang === "ur";
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Form schema & source state
   const [sourceTab, setSourceTab] = useState("template"); // "template" | "scan" | "custom"
@@ -141,16 +256,27 @@ export default function FillWorkspace() {
     createEmptyValues(defaultTemplate.fields)
   );
 
-  // Scan blank form state
+  // Scan blank form state & side-by-side preview
   const scanFileRef = useRef(null);
   const scanCameraRef = useRef(null);
   const [scanPreviewUrl, setScanPreviewUrl] = useState("");
   const [extractingForm, setExtractingForm] = useState(false);
+  const [pendingImageQuality, setPendingImageQuality] = useState(null);
+  const [activeDocumentPreview, setActiveDocumentPreview] = useState(null);
+  const [previewExpanded, setPreviewExpanded] = useState(true);
+  const [previewZoom, setPreviewZoom] = useState(1);
+  const [previewRotation, setPreviewRotation] = useState(0);
 
   // CNIC OCR & Recorded Audio attachment state
   const cnicFileRef = useRef(null);
   const [selectedCnic, setSelectedCnic] = useState(null);
   const [recordedAudio, setRecordedAudio] = useState(null);
+
+  // Conversational Assistant state
+  const [assistantInput, setAssistantInput] = useState("");
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [maskReviewSensitive, setMaskReviewSensitive] = useState(false);
+  const pendingAssistantTargetRef = useRef(null);
 
   // Custom field builder inputs
   const [newFieldLabel, setNewFieldLabel] = useState("");
@@ -185,7 +311,11 @@ export default function FillWorkspace() {
   const [saveMessage, setSaveMessage] = useState("");
 
   useEffect(() => {
+    const timer = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
     return () => {
+      clearInterval(timer);
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
@@ -193,6 +323,9 @@ export default function FillWorkspace() {
       }
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
       }
     };
   }, []);
@@ -211,6 +344,97 @@ export default function FillWorkspace() {
   const requiredFields = fields.filter((f) => f.required);
   const filledRequiredCount =
     requiredFields.length - missingRequiredFields.length;
+  const filledTotalCount = fields.filter((f) =>
+    String(values?.[f.id] || "").trim()
+  ).length;
+  const progressTotal =
+    requiredFields.length > 0 ? requiredFields.length : fields.length;
+  const progressCompleted =
+    requiredFields.length > 0 ? filledRequiredCount : filledTotalCount;
+  const completionPercent =
+    progressTotal > 0
+      ? Math.round((progressCompleted / progressTotal) * 100)
+      : 0;
+  const confidenceScoreList = Object.values(fieldConfidence || {})
+    .map((c) => c?.score)
+    .filter((s) => typeof s === "number");
+  const averageConfidence =
+    confidenceScoreList.length > 0
+      ? Math.round(
+          confidenceScoreList.reduce((acc, val) => acc + val, 0) /
+            confidenceScoreList.length
+        )
+      : null;
+  const lowConfidenceFields = fields.filter((f) => {
+    const conf = fieldConfidence?.[f.id];
+    return Boolean(
+      conf &&
+        conf.source !== "manual" &&
+        (conf.uncertain || conf.tier === "low" || conf.score < 60)
+    );
+  });
+  const activeAssistantField =
+    missingRequiredFields[0] || lowConfidenceFields[0] || null;
+
+  const assistantLangMode =
+    isUrduUI
+      ? detectedLanguage?.primary === "ur"
+        ? "ur"
+        : "roman-ur"
+      : detectedLanguage?.primary || (dictationLang === "ur-PK" ? "roman-ur" : "en");
+
+  function buildAssistantQuestion(field) {
+    if (!field) return "";
+    const currentVal = String(values?.[field.id] || "").trim();
+    const isLowConf = Boolean(
+      fieldConfidence?.[field.id] &&
+        fieldConfidence[field.id].source !== "manual" &&
+        fieldConfidence[field.id].score < 60
+    );
+
+    if (assistantLangMode !== "en") {
+      if (isLowConf && currentVal) {
+        return `Kya "${field.labelRomanUrdu || field.label}" ki value "${currentVal}" theek hai, ya tabdeel karna chahein ge?${field.labelUrdu ? ` (${field.labelUrdu})` : ""}`;
+      }
+      if (field.type === "select" && Array.isArray(field.options) && field.options.length > 0) {
+        return `Barah-e-karam "${field.labelRomanUrdu || field.label}" chunein: ${field.options.join(", ")}.`;
+      }
+      if (field.type === "checkbox") {
+        return `Kya "${field.labelRomanUrdu || field.label}" ke liye Yes ya No hai?`;
+      }
+      return `Barah-e-karam apna "${field.labelRomanUrdu || field.label}" batayein${field.labelUrdu ? ` (${field.labelUrdu})` : ""}.`;
+    }
+
+    if (isLowConf && currentVal) {
+      return `Please confirm or correct "${field.label}" (currently "${currentVal}").`;
+    }
+    if (field.type === "select" && Array.isArray(field.options) && field.options.length > 0) {
+      return `Please choose "${field.label}" from: ${field.options.join(", ")}.`;
+    }
+    if (field.type === "checkbox") {
+      return `Please answer Yes or No for "${field.label}".`;
+    }
+    return `Please provide "${field.label}".`;
+  }
+
+  function speakAssistantQuestion(questionText) {
+    if (
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window) ||
+      !questionText
+    ) {
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(questionText);
+    const useUrduVoice =
+      detectedLanguage?.primary === "ur" ||
+      (assistantLangMode !== "en" && /[\u0600-\u06FF]/.test(questionText));
+    utterance.lang = useUrduVoice ? "ur-PK" : "en-US";
+    utterance.rate = useUrduVoice ? 0.95 : 1;
+    window.speechSynthesis.speak(utterance);
+  }
+
   const validationIssues = detectFormValidationIssues(fields, values);
   const smartErrorCount = validationIssues.filter(
     (issue) => issue.type !== "missing_required"
@@ -258,6 +482,7 @@ export default function FillWorkspace() {
   }
 
   function selectTemplate(template) {
+    setElapsedSeconds(0);
     setActiveTemplateId(template.id);
     setSourceType("template");
     setFormTitle(template.title);
@@ -269,27 +494,28 @@ export default function FillWorkspace() {
     setLastUpdatedKeys([]);
     setFieldConfidence({});
     setDetectedLanguage(null);
+    setPendingImageQuality(null);
+    setActiveDocumentPreview(null);
     setSavedFormId(null);
     setSaveMessage("");
     setError("");
   }
 
-  async function handleScanFormFile(file) {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setError("Please select an image file (JPEG, PNG, or WebP).");
-      return;
-    }
-
+  async function processCompressedScanForm(compressed) {
     setError("");
     setExtractingForm(true);
     setSavedFormId(null);
     setSaveMessage("");
+    setScanPreviewUrl(compressed.previewUrl);
+    setActiveDocumentPreview({
+      url: compressed.previewUrl,
+      label: "Scanned Paper Form",
+    });
+    setPreviewExpanded(true);
+    setPreviewZoom(1);
+    setPreviewRotation(0);
 
     try {
-      const compressed = await compressPhoto(file);
-      setScanPreviewUrl(compressed.previewUrl);
-
       const response = await fetch("/api/ai/extract-form", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -317,6 +543,7 @@ export default function FillWorkspace() {
         return;
       }
 
+      setElapsedSeconds(0);
       setSourceType("scanned");
       setActiveTemplateId("scanned");
       setFormTitle(data.title || "Scanned Paper Form");
@@ -334,6 +561,41 @@ export default function FillWorkspace() {
       setError(err?.message || "Failed to scan blank form.");
     } finally {
       setExtractingForm(false);
+    }
+  }
+
+  async function handleScanFormFile(file) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Please select an image file (JPEG, PNG, or WebP).");
+      return;
+    }
+
+    setError("");
+    try {
+      const [quality, compressed] = await Promise.all([
+        analyzeImageQuality(file),
+        compressPhoto(file),
+      ]);
+
+      if (!quality.ok && quality.issues.length > 0) {
+        setPendingImageQuality({
+          sourceKind: "scan",
+          fileName: file.name || "Scanned form",
+          compressed,
+          issues: quality.issues,
+          avgBrightness: quality.avgBrightness,
+          sharpnessScore: quality.sharpnessScore,
+        });
+        return;
+      }
+
+      await processCompressedScanForm(compressed);
+    } catch (err) {
+      setError(err?.message || "Failed to scan blank form.");
+    } finally {
+      if (scanFileRef.current) scanFileRef.current.value = "";
+      if (scanCameraRef.current) scanCameraRef.current.value = "";
     }
   }
 
@@ -405,8 +667,11 @@ export default function FillWorkspace() {
     mimeType = selectedCnic?.mimeType || "image/jpeg",
     audioBase64 = recordedAudio?.audioBase64 || "",
     audioMimeType = recordedAudio?.audioMimeType || "audio/webm",
+    targetFieldId = "",
+    targetFieldLabel = "",
+    assistantContext = "",
   } = {}) {
-    if (!fields.length) return;
+    if (!fields.length) return false;
     setError("");
     setIsFillingAI(true);
     setSavedFormId(null);
@@ -424,6 +689,9 @@ export default function FillWorkspace() {
           mimeType: mimeType || "image/jpeg",
           formSchema: fields,
           currentFormData: values,
+          targetFieldId: targetFieldId || "",
+          targetFieldLabel: targetFieldLabel || "",
+          assistantContext: assistantContext || "",
         }),
       });
 
@@ -443,7 +711,7 @@ export default function FillWorkspace() {
             ? rawText.trim()
             : `Autofill failed with HTTP ${response.status}.`);
         setError(detailedError);
-        return;
+        return false;
       }
 
       if (data.updatedFields && typeof data.updatedFields === "object") {
@@ -459,13 +727,38 @@ export default function FillWorkspace() {
       setConfirmationMessage(data.confirmationMessage || "");
       setSelectedCnic(null);
       setRecordedAudio(null);
+      return true;
     } catch (err) {
       setError(
         err?.message || "Network error while contacting BolForm AI."
       );
+      return false;
     } finally {
       setIsFillingAI(false);
     }
+  }
+
+  async function processCompressedCnic(compressed, fileName = "CNIC photo") {
+    const attachment = {
+      imageBase64: compressed.imageBase64,
+      mimeType: compressed.mimeType,
+      previewUrl: compressed.previewUrl,
+      fileName,
+    };
+    setSelectedCnic(attachment);
+    setActiveDocumentPreview({
+      url: compressed.previewUrl,
+      label: `CNIC OCR (${fileName})`,
+    });
+    setPreviewExpanded(true);
+    setPreviewZoom(1);
+    setPreviewRotation(0);
+
+    await submitToAutofill({
+      textTranscript: transcript,
+      imageBase64: attachment.imageBase64,
+      mimeType: attachment.mimeType,
+    });
   }
 
   async function handleCnicUpload(file) {
@@ -477,19 +770,24 @@ export default function FillWorkspace() {
 
     setError("");
     try {
-      const compressed = await compressPhoto(file);
-      const attachment = {
-        imageBase64: compressed.imageBase64,
-        mimeType: compressed.mimeType,
-        previewUrl: compressed.previewUrl,
-        fileName: file.name || "CNIC photo",
-      };
-      setSelectedCnic(attachment);
-      await submitToAutofill({
-        textTranscript: transcript,
-        imageBase64: attachment.imageBase64,
-        mimeType: attachment.mimeType,
-      });
+      const [quality, compressed] = await Promise.all([
+        analyzeImageQuality(file),
+        compressPhoto(file),
+      ]);
+
+      if (!quality.ok && quality.issues.length > 0) {
+        setPendingImageQuality({
+          sourceKind: "cnic",
+          fileName: file.name || "CNIC photo",
+          compressed,
+          issues: quality.issues,
+          avgBrightness: quality.avgBrightness,
+          sharpnessScore: quality.sharpnessScore,
+        });
+        return;
+      }
+
+      await processCompressedCnic(compressed, file.name || "CNIC photo");
     } catch (err) {
       setError(err?.message || "Could not process CNIC image.");
     } finally {
@@ -497,7 +795,46 @@ export default function FillWorkspace() {
     }
   }
 
-  async function startOrStopAudioRecording() {
+  async function handleProceedPendingImage() {
+    if (!pendingImageQuality) return;
+    const pending = pendingImageQuality;
+    setPendingImageQuality(null);
+    if (pending.sourceKind === "scan") {
+      await processCompressedScanForm(pending.compressed);
+    } else {
+      await processCompressedCnic(pending.compressed, pending.fileName);
+    }
+  }
+
+  function handleRetakePendingImage() {
+    if (!pendingImageQuality) return;
+    const kind = pendingImageQuality.sourceKind;
+    setPendingImageQuality(null);
+    if (kind === "scan") {
+      scanFileRef.current?.click();
+    } else {
+      cnicFileRef.current?.click();
+    }
+  }
+
+  async function handleAssistantTextSubmit(event) {
+    event.preventDefault();
+    const reply = assistantInput.trim();
+    if (!reply || !activeAssistantField || isFillingAI) return;
+    const ok = await submitToAutofill({
+      textTranscript: reply,
+      imageBase64: "",
+      audioBase64: "",
+      targetFieldId: activeAssistantField.id,
+      targetFieldLabel: activeAssistantField.label,
+      assistantContext: buildAssistantQuestion(activeAssistantField),
+    });
+    if (ok) {
+      setAssistantInput("");
+    }
+  }
+
+  async function startOrStopAudioRecording(assistantTarget = null) {
     setError("");
 
     if (isRecordingAudio) {
@@ -507,6 +844,9 @@ export default function FillWorkspace() {
       setIsRecordingAudio(false);
       return;
     }
+
+    pendingAssistantTargetRef.current =
+      assistantTarget && assistantTarget.id ? assistantTarget : null;
 
     if (
       typeof navigator === "undefined" ||
@@ -571,12 +911,18 @@ export default function FillWorkspace() {
             audioBase64: base64Audio,
             audioMimeType: cleanAudioMime,
           });
+          const target = pendingAssistantTargetRef.current;
+          pendingAssistantTargetRef.current = null;
           await submitToAutofill({
-            textTranscript: transcript,
+            textTranscript: target ? "" : transcript,
             audioBase64: base64Audio,
             audioMimeType: cleanAudioMime,
+            targetFieldId: target?.id || "",
+            targetFieldLabel: target?.label || "",
+            assistantContext: target?.context || "",
           });
         } catch (err) {
+          pendingAssistantTargetRef.current = null;
           setError(err?.message || "Failed to process audio clip.");
         }
       };
@@ -673,6 +1019,8 @@ export default function FillWorkspace() {
           }
         : null;
 
+    const completionTimeSeconds = Math.max(1, elapsedSeconds);
+
     try {
       const response = await fetch("/api/forms", {
         method: "POST",
@@ -686,6 +1034,7 @@ export default function FillWorkspace() {
           values,
           status,
           aiMetadata,
+          completionTimeSeconds,
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -710,19 +1059,23 @@ export default function FillWorkspace() {
   return (
     <div className="space-y-6">
       {/* Multi-Form Template Switcher & 3 Form Sources */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
           <div className="flex flex-wrap gap-2">
             {[
               {
                 id: "template",
-                label: "Pakistani Form Templates (5)",
+                label: isUrduUI ? "پاکستانی فارم ٹیمپلیٹس (5)" : "Pakistani Form Templates (5)",
                 icon: FileSpreadsheet,
               },
-              { id: "scan", label: "Scan Blank Form", icon: Camera },
+              {
+                id: "scan",
+                label: isUrduUI ? "کاغذی فارم اسکین کریں" : "Scan Blank Form",
+                icon: Camera,
+              },
               {
                 id: "custom",
-                label: "Custom Form Builder",
+                label: isUrduUI ? "کسٹم فارم بلڈر" : "Custom Form Builder",
                 icon: SlidersHorizontal,
               },
             ].map(({ id, label, icon: Icon }) => (
@@ -733,7 +1086,7 @@ export default function FillWorkspace() {
                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors sm:text-sm ${
                   sourceTab === id
                     ? "bg-indigo-600 text-white shadow-xs"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 }`}
               >
                 <Icon className="h-4 w-4" />
@@ -755,20 +1108,37 @@ export default function FillWorkspace() {
                   onClick={() => selectTemplate(tpl)}
                   className={`rounded-xl border p-3.5 text-left transition-all ${
                     selected
-                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
-                      : "border-slate-200 bg-white hover:border-indigo-300"
+                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600 dark:bg-indigo-950/60"
+                      : "border-slate-200 bg-white hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-950 dark:hover:border-indigo-700"
                   }`}
                 >
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
                     {tpl.category}
                   </span>
-                  <h3 className="mt-1 text-sm font-bold text-slate-900">
-                    {tpl.title}
-                  </h3>
-                  <p className="mt-0.5 text-xs font-medium text-indigo-800">
-                    {tpl.titleRomanUrdu}
-                  </p>
-                  <p className="mt-1.5 text-[11px] text-slate-500">
+                  {isUrduUI && tpl.titleUrdu ? (
+                    <>
+                      <h3
+                        dir="rtl"
+                        lang="ur"
+                        className="urdu-text mt-1 text-right text-sm font-bold text-slate-900 dark:text-white"
+                      >
+                        {tpl.titleUrdu}
+                      </h3>
+                      <p className="mt-0.5 text-xs font-medium text-indigo-800 dark:text-indigo-300">
+                        {tpl.title}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <h3 className="mt-1 text-sm font-bold text-slate-900 dark:text-white">
+                        {tpl.title}
+                      </h3>
+                      <p className="mt-0.5 text-xs font-medium text-indigo-800 dark:text-indigo-300">
+                        {tpl.titleRomanUrdu}
+                      </p>
+                    </>
+                  )}
+                  <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                     {tpl.fields.length} fields
                   </p>
                 </button>
@@ -778,25 +1148,25 @@ export default function FillWorkspace() {
         )}
 
         {sourceTab === "scan" && (
-          <div className="mt-4 flex flex-col items-center justify-between gap-4 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-6 sm:flex-row">
+          <div className="mt-4 flex flex-col items-center justify-between gap-4 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-6 dark:border-slate-700 dark:bg-slate-950/60 sm:flex-row">
             <div className="flex items-center gap-4">
               {scanPreviewUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={scanPreviewUrl}
                   alt="Scanned blank form preview"
-                  className="h-20 w-20 rounded-xl border border-slate-200 object-cover bg-white"
+                  className="h-20 w-20 rounded-xl border border-slate-200 object-cover bg-white dark:border-slate-700"
                 />
               ) : (
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-700">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
                   <Camera className="h-6 w-6" />
                 </div>
               )}
               <div>
-                <h3 className="text-sm font-bold text-slate-900">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Convert Any Paper Form Photo into a Digital Form
                 </h3>
-                <p className="mt-1 text-xs text-slate-600">
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                   Upload a photo of a clinic slip, admission sheet, or paper
                   application — Gemini Vision detects all labels &amp; field types.
                 </p>
@@ -823,7 +1193,7 @@ export default function FillWorkspace() {
                 type="button"
                 disabled={extractingForm}
                 onClick={() => scanCameraRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Camera className="h-4 w-4" />
                 <span>Camera</span>
@@ -966,13 +1336,15 @@ export default function FillWorkspace() {
       </section>
 
       {/* Multilingual Voice, Correction & CNIC OCR Bar */}
-      <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-white via-indigo-50/35 to-white p-5 shadow-xs">
+      <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-white via-indigo-50/35 to-white p-5 shadow-xs dark:border-indigo-900/60 dark:from-slate-900 dark:via-indigo-950/30 dark:to-slate-900">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-base font-bold text-slate-900">
-              Multilingual Voice, Correction &amp; CNIC OCR Assistant
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              {isUrduUI
+                ? "کثیر لسانی آواز، درستگی اور شناختی کارڈ او سی آر اسسٹنٹ"
+                : "Multilingual Voice, Correction & CNIC OCR Assistant"}
             </h2>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-slate-600 dark:text-slate-300">
               Speak in English, Urdu, Roman Urdu, Punjabi, or Saraiki — or upload
               a CNIC photo. Correct any field anytime without losing prior entries.
             </p>
@@ -1002,7 +1374,7 @@ export default function FillWorkspace() {
             <button
               type="button"
               disabled={isFillingAI || isDictating}
-              onClick={startOrStopAudioRecording}
+              onClick={() => startOrStopAudioRecording()}
               className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-xs transition-colors ${
                 isRecordingAudio
                   ? "bg-red-600 text-white animate-pulse hover:bg-red-700"
@@ -1068,7 +1440,7 @@ export default function FillWorkspace() {
             disabled={isFillingAI}
             onChange={(e) => setTranscript(e.target.value)}
             placeholder='Try: "Mera naam Ali hai, father ka naam Muhammad Aslam, CNIC 3520212345671, phone 03001234567" or "Naam ghalat hai, Zain likho"'
-            className="w-full flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+            className="w-full flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           />
           <button
             type="button"
@@ -1078,7 +1450,7 @@ export default function FillWorkspace() {
               (!transcript.trim() && !recordedAudio && !selectedCnic)
             }
             onClick={() => submitToAutofill()}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-700"
           >
             {isFillingAI ? (
               <>
@@ -1139,20 +1511,20 @@ export default function FillWorkspace() {
 
         {/* Confirmation, Detected Language & Missing-Field Assistant */}
         {(confirmationMessage || detectedLanguage || missingRequiredFields.length > 0) && (
-          <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+          <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/70">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2">
                 {detectedLanguage?.label && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800">
-                    <Languages className="h-3.5 w-3.5 text-indigo-600" />
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-200">
+                    <Languages className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                     <span>Detected: {detectedLanguage.label}</span>
                   </span>
                 )}
-                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                   Required: {filledRequiredCount} / {requiredFields.length}
                 </span>
                 {lastUpdatedKeys.length > 0 && (
-                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800">
                     Updated {lastUpdatedKeys.length} field(s)
                   </span>
                 )}
@@ -1186,7 +1558,7 @@ export default function FillWorkspace() {
                 </div>
                 <button
                   type="button"
-                  onClick={startOrStopAudioRecording}
+                  onClick={() => startOrStopAudioRecording()}
                   disabled={isFillingAI}
                   className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 sm:self-center"
                 >
@@ -1201,29 +1573,268 @@ export default function FillWorkspace() {
             )}
           </div>
         )}
+
+        {/* Client-side Image Blur / Brightness Quality Gate */}
+        {pendingImageQuality && (
+          <div
+            role="alert"
+            className="mt-4 flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={pendingImageQuality.compressed.previewUrl}
+                alt="Pending upload quality preview"
+                className="h-16 w-16 shrink-0 rounded-lg border border-amber-200 object-cover bg-white"
+              />
+              <div>
+                <p className="flex items-center gap-1.5 text-sm font-bold text-amber-950">
+                  <AlertTriangle className="h-4 w-4 text-amber-700" />
+                  <span>
+                    Image appears blurry or dark — OCR accuracy may drop. Retake or proceed anyway?
+                  </span>
+                </p>
+                <p className="mt-1 text-xs text-amber-900">
+                  Detected: {pendingImageQuality.issues.join(" and ")} (Brightness{" "}
+                  {pendingImageQuality.avgBrightness}/255, Sharpness{" "}
+                  {pendingImageQuality.sharpnessScore}).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleRetakePendingImage}
+                className="rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+              >
+                Retake Photo
+              </button>
+              <button
+                type="button"
+                onClick={handleProceedPendingImage}
+                className="rounded-xl bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800"
+              >
+                Proceed Anyway
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
-      {/* Interactive Form Fields */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">{formTitle}</h2>
-            {(formTitleRomanUrdu || formTitleUrdu) && (
-              <p className="mt-0.5 text-xs font-medium text-indigo-800">
-                {formTitleRomanUrdu}
-                {formTitleRomanUrdu && formTitleUrdu ? " • " : ""}
-                {formTitleUrdu && (
-                  <span dir="rtl" lang="ur">
-                    {formTitleUrdu}
-                  </span>
-                )}
+      {/* Conversational AI Form Assistant Guide */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+              <Bot className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                {isUrduUI ? "اے آئی اسسٹنٹ گائیڈ" : "Conversational AI Form Assistant"}
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Completed: {progressCompleted} / {progressTotal} required fields ({completionPercent}%)
+                {averageConfidence !== null ? ` • Avg AI Confidence: ${averageConfidence}%` : ""}
               </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {activeDocumentPreview && (
+              <button
+                type="button"
+                onClick={() => setPreviewExpanded((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                {previewExpanded ? (
+                  <>
+                    <EyeOff className="h-3.5 w-3.5" />
+                    <span>Hide Document Preview</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <span>Show Document Preview</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowReviewModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-200 dark:hover:bg-indigo-900/60"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              <span>Review &amp; Confirm Answers</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Live Completion Progress Bar */}
+        <div className="mt-3">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${
+                completionPercent === 100 ? "bg-emerald-500" : "bg-indigo-600"
+              }`}
+              style={{ width: `${completionPercent}%` }}
+            />
+          </div>
+        </div>
+
+        {activeAssistantField ? (
+          <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/30">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                Next Question •{" "}
+                {isUrduUI && activeAssistantField.labelUrdu
+                  ? activeAssistantField.labelUrdu
+                  : activeAssistantField.label}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  speakAssistantQuestion(buildAssistantQuestion(activeAssistantField))
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-200"
+              >
+                <Volume2 className="h-3 w-3" />
+                <span>Read Question</span>
+              </button>
+            </div>
+
+            <p className="mt-1.5 text-sm font-semibold text-slate-900 dark:text-white">
+              {buildAssistantQuestion(activeAssistantField)}
+            </p>
+
+            <form
+              onSubmit={handleAssistantTextSubmit}
+              className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center"
+            >
+              <input
+                type="text"
+                value={assistantInput}
+                disabled={isFillingAI}
+                onChange={(e) => setAssistantInput(e.target.value)}
+                placeholder={`Reply for ${activeAssistantField.label} (e.g., speak or type answer)...`}
+                className="w-full flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isFillingAI || isDictating}
+                  onClick={() =>
+                    startOrStopAudioRecording({
+                      id: activeAssistantField.id,
+                      label: activeAssistantField.label,
+                      context: buildAssistantQuestion(activeAssistantField),
+                    })
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white transition-colors ${
+                    isRecordingAudio
+                      ? "bg-red-600 animate-pulse hover:bg-red-700"
+                      : "bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60"
+                  }`}
+                >
+                  {isRecordingAudio ? (
+                    <>
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                      <span>Stop ({recordingSeconds}s)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="h-3.5 w-3.5" />
+                      <span>Voice Reply</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isFillingAI || isRecordingAudio || !assistantInput.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {isFillingAI ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                  <span>Send</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        ) : (
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2 text-sm font-semibold text-emerald-900">
+              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+              <span>
+                All required and uncertain fields are filled! Review your answers before submitting.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowReviewModal(true)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+            >
+              <ClipboardCheck className="h-4 w-4" />
+              <span>Review &amp; Confirm Answers</span>
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Interactive Form Fields + Side-by-Side Document Preview */}
+      <div
+        className={`grid gap-6 ${
+          activeDocumentPreview && previewExpanded
+            ? "lg:grid-cols-12 items-start"
+            : ""
+        }`}
+      >
+      <section
+        className={`rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:p-6 ${
+          activeDocumentPreview && previewExpanded ? "lg:col-span-7" : ""
+        }`}
+      >
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            {isUrduUI && formTitleUrdu ? (
+              <>
+                <h2
+                  dir="rtl"
+                  lang="ur"
+                  className="urdu-text text-right text-xl font-bold text-slate-900 dark:text-white"
+                >
+                  {formTitleUrdu}
+                </h2>
+                <p className="mt-0.5 text-xs font-medium text-indigo-800 dark:text-indigo-300">
+                  {formTitle}
+                  {formTitleRomanUrdu ? ` • ${formTitleRomanUrdu}` : ""}
+                </p>
+              </>
+            ) : (
+              <>
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white">{formTitle}</h2>
+                {(formTitleRomanUrdu || formTitleUrdu) && (
+                  <p className="mt-0.5 text-xs font-medium text-indigo-800 dark:text-indigo-300">
+                    {formTitleRomanUrdu}
+                    {formTitleRomanUrdu && formTitleUrdu ? " • " : ""}
+                    {formTitleUrdu && (
+                      <span dir="rtl" lang="ur">
+                        {formTitleUrdu}
+                      </span>
+                    )}
+                  </p>
+                )}
+              </>
             )}
           </div>
 
           <button
             type="button"
             onClick={() => {
+              setElapsedSeconds(0);
               setValues(createEmptyValues(fields));
               setConfirmationMessage("");
               setLastUpdatedKeys([]);
@@ -1232,7 +1843,7 @@ export default function FillWorkspace() {
               setSavedFormId(null);
               setSaveMessage("");
             }}
-            className="inline-flex items-center gap-1.5 self-start rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+            className="inline-flex items-center gap-1.5 self-start rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>Clear Values</span>
@@ -1240,7 +1851,7 @@ export default function FillWorkspace() {
         </div>
 
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
-          {fields.map((field) => {
+          {fields.map((field, index) => {
             const val = values[field.id] ?? "";
             const isMissingRequired = field.required && !String(val).trim();
             const wasJustUpdated = lastUpdatedKeys.includes(field.id);
@@ -1251,6 +1862,9 @@ export default function FillWorkspace() {
             const needsConfirm = Boolean(
               conf && conf.source !== "manual" && conf.score < 85
             );
+            const prevSection = index > 0 ? fields[index - 1]?.section || "" : "";
+            const showSectionHeader =
+              Boolean(field.section) && field.section !== prevSection;
 
             let badgeText = "";
             let badgeClasses = "";
@@ -1275,31 +1889,61 @@ export default function FillWorkspace() {
             return (
               <div
                 key={field.id}
+                className={
+                  field.type === "textarea" || showSectionHeader
+                    ? "sm:col-span-2"
+                    : ""
+                }
+              >
+                {showSectionHeader && (
+                  <div className="mb-3 mt-1 flex items-center gap-2 border-b border-slate-200 pb-1.5">
+                    <span className="text-xs font-bold uppercase tracking-wider text-indigo-700">
+                      {field.section}
+                    </span>
+                  </div>
+                )}
+
+              <div
                 className={`rounded-xl border p-3.5 transition-colors ${
-                  field.type === "textarea" ? "sm:col-span-2" : ""
-                } ${
                   isUncertain
-                    ? "border-rose-300 bg-rose-50/40 ring-2 ring-rose-200/80"
+                    ? "border-rose-300 bg-rose-50/40 ring-2 ring-rose-200/80 dark:border-rose-800 dark:bg-rose-950/30 dark:ring-rose-900/60"
                     : wasJustUpdated
-                      ? "border-emerald-400 bg-emerald-50/40"
+                      ? "border-emerald-400 bg-emerald-50/40 dark:border-emerald-700 dark:bg-emerald-950/30"
                       : isMissingRequired
-                        ? "border-amber-300 bg-amber-50/40"
-                        : "border-slate-200 bg-slate-50/40"
+                        ? "border-amber-300 bg-amber-50/40 dark:border-amber-800 dark:bg-amber-950/20"
+                        : "border-slate-200 bg-slate-50/40 dark:border-slate-800 dark:bg-slate-950/50"
                 }`}
               >
                 <div className="mb-1.5 flex flex-wrap items-start justify-between gap-2">
                   <label
                     htmlFor={`field-${field.id}`}
-                    className="block text-xs font-bold text-slate-800"
+                    dir={isUrduUI && field.labelUrdu ? "rtl" : undefined}
+                    className={`block text-xs font-bold text-slate-800 dark:text-slate-100 ${
+                      isUrduUI && field.labelUrdu ? "urdu-text" : ""
+                    }`}
                   >
-                    <span>{field.label}</span>
-                    {field.required && (
-                      <span className="ml-1 text-red-600">*</span>
-                    )}
-                    {field.labelRomanUrdu && (
-                      <span className="ml-1.5 font-medium text-indigo-700">
-                        ({field.labelRomanUrdu})
-                      </span>
+                    {isUrduUI && field.labelUrdu ? (
+                      <>
+                        <span>{field.labelUrdu}</span>
+                        {field.required && (
+                          <span className="mr-1 text-red-600 dark:text-red-400">*</span>
+                        )}
+                        <span className="mr-1.5 font-medium text-indigo-700 dark:text-indigo-300">
+                          ({field.label})
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{field.label}</span>
+                        {field.required && (
+                          <span className="ml-1 text-red-600 dark:text-red-400">*</span>
+                        )}
+                        {field.labelRomanUrdu && (
+                          <span className="ml-1.5 font-medium text-indigo-700 dark:text-indigo-300">
+                            ({field.labelRomanUrdu})
+                          </span>
+                        )}
+                      </>
                     )}
                   </label>
 
@@ -1351,8 +1995,8 @@ export default function FillWorkspace() {
                     onChange={(e) =>
                       handleFieldValueChange(field.id, e.target.value)
                     }
-                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none ${
-                      isUncertain ? "border-rose-300" : "border-slate-300"
+                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none dark:bg-slate-950 dark:text-slate-100 ${
+                      isUncertain ? "border-rose-300 dark:border-rose-700" : "border-slate-300 dark:border-slate-700"
                     }`}
                   />
                 ) : field.type === "select" ? (
@@ -1362,8 +2006,8 @@ export default function FillWorkspace() {
                     onChange={(e) =>
                       handleFieldValueChange(field.id, e.target.value)
                     }
-                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none ${
-                      isUncertain ? "border-rose-300" : "border-slate-300"
+                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none dark:bg-slate-950 dark:text-slate-100 ${
+                      isUncertain ? "border-rose-300 dark:border-rose-700" : "border-slate-300 dark:border-slate-700"
                     }`}
                   >
                     <option value="">
@@ -1375,6 +2019,33 @@ export default function FillWorkspace() {
                       </option>
                     ))}
                   </select>
+                ) : field.type === "checkbox" ? (
+                  <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100">
+                    <span className="inline-flex items-center gap-2.5">
+                      <input
+                        id={`field-${field.id}`}
+                        type="checkbox"
+                        checked={String(val).toLowerCase() === "yes"}
+                        onChange={(e) =>
+                          handleFieldValueChange(
+                            field.id,
+                            e.target.checked ? "Yes" : "No"
+                          )
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                      />
+                      <span className="font-medium">
+                        {String(val).toLowerCase() === "yes" ? "Yes" : "No"}
+                      </span>
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {String(val).toLowerCase() === "yes"
+                        ? "Checked"
+                        : val
+                          ? "Unchecked"
+                          : "Unset"}
+                    </span>
+                  </label>
                 ) : (
                   <input
                     id={`field-${field.id}`}
@@ -1384,8 +2055,8 @@ export default function FillWorkspace() {
                     onChange={(e) =>
                       handleFieldValueChange(field.id, e.target.value)
                     }
-                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none ${
-                      isUncertain ? "border-rose-300" : "border-slate-300"
+                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none dark:bg-slate-950 dark:text-slate-100 ${
+                      isUncertain ? "border-rose-300 dark:border-rose-700" : "border-slate-300 dark:border-slate-700"
                     }`}
                   />
                 )}
@@ -1395,6 +2066,7 @@ export default function FillWorkspace() {
                     {conf.reason} — edit above or tap Confirm if correct.
                   </p>
                 )}
+              </div>
               </div>
             );
           })}
@@ -1522,6 +2194,14 @@ export default function FillWorkspace() {
             </button>
             <button
               type="button"
+              onClick={() => setShowReviewModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-800 hover:bg-indigo-100"
+            >
+              <ClipboardCheck className="h-4 w-4" />
+              <span>Review &amp; Confirm</span>
+            </button>
+            <button
+              type="button"
               disabled={saving}
               onClick={() =>
                 handleSaveSubmission(
@@ -1566,6 +2246,214 @@ export default function FillWorkspace() {
           </div>
         )}
       </section>
+
+      {/* Side-by-Side Zoomable / Rotatable Document Preview */}
+      {activeDocumentPreview && previewExpanded && (
+        <aside className="lg:col-span-5 lg:sticky lg:top-20 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <FileImage className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                {activeDocumentPreview.label}
+              </h3>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() =>
+                  setPreviewZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))
+                }
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[44px] text-center text-xs font-semibold text-slate-700 dark:text-slate-200">
+                {Math.round(previewZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={() =>
+                  setPreviewZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))
+                }
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Rotate 90 degrees"
+                onClick={() => setPreviewRotation((r) => (r + 90) % 360)}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewZoom(1);
+                  setPreviewRotation(0);
+                }}
+                className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                aria-label="Collapse preview"
+                onClick={() => setPreviewExpanded(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3 flex max-h-[540px] min-h-[300px] items-center justify-center overflow-auto rounded-xl border border-slate-200 bg-slate-100 p-3 dark:border-slate-700 dark:bg-slate-950">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={activeDocumentPreview.url}
+              alt={activeDocumentPreview.label}
+              style={{
+                transform: `scale(${previewZoom}) rotate(${previewRotation}deg)`,
+                transformOrigin: "center center",
+              }}
+              className="max-h-[480px] max-w-full rounded-lg object-contain shadow-sm transition-transform duration-150"
+            />
+          </div>
+          <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+            Inspect the original document side-by-side while verifying low-confidence fields.
+          </p>
+        </aside>
+      )}
+      </div>
+
+      {/* Pre-Submission Review & Confirm Answers Modal */}
+      {showReviewModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-xs"
+        >
+          <div className="my-6 w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Review &amp; Confirm Answers
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  {isUrduUI && formTitleUrdu ? formTitleUrdu : formTitle} • {progressCompleted}/{progressTotal} required ({completionPercent}%)
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMaskReviewSensitive((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                    maskReviewSensitive
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+                      : "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  }`}
+                >
+                  {maskReviewSensitive ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                  <span>{maskReviewSensitive ? "Masked" : "Mask Sensitive Data"}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close review modal"
+                  onClick={() => setShowReviewModal(false)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {lowConfidenceFields.length > 0 && (
+              <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
+                {lowConfidenceFields.length} field(s) still have low AI confidence and are highlighted below.
+              </div>
+            )}
+
+            <div className="mt-4 max-h-[55vh] space-y-2 overflow-y-auto pr-1">
+              {fields.map((field) => {
+                const rawVal = String(values?.[field.id] ?? "").trim();
+                const displayVal = rawVal
+                  ? maskReviewSensitive
+                    ? maskSensitiveValue(field.id, field.type, rawVal)
+                    : rawVal
+                  : "";
+                const conf = fieldConfidence?.[field.id];
+                const isLow = Boolean(
+                  conf && conf.source !== "manual" && conf.score < 60
+                );
+                return (
+                  <div
+                    key={field.id}
+                    className={`flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                      isLow
+                        ? "border-rose-300 bg-rose-50/50 dark:border-rose-800 dark:bg-rose-950/30"
+                        : !rawVal && field.required
+                          ? "border-amber-300 bg-amber-50/50 dark:border-amber-800 dark:bg-amber-950/20"
+                          : "border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-950/60"
+                    }`}
+                  >
+                    <div>
+                      <p className="font-bold text-slate-800 dark:text-slate-100">
+                        {isUrduUI && field.labelUrdu ? field.labelUrdu : field.label}
+                        {field.required ? " *" : ""}
+                      </p>
+                      {conf && (
+                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {conf.source === "manual"
+                            ? "100% Manual Verified"
+                            : `${conf.score}% AI Confidence`}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right font-semibold text-slate-900 dark:text-white">
+                      {displayVal || (
+                        <span className="text-amber-700 dark:text-amber-400">
+                          {field.required ? "Missing (Required)" : "—"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowReviewModal(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Back to Edit
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setShowReviewModal(false);
+                  await handleSaveSubmission(
+                    missingRequiredFields.length === 0 ? "completed" : "draft"
+                  );
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>Confirm &amp; Submit Form</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

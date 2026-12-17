@@ -1,121 +1,126 @@
-# BolForm AI — Voice-Powered Smart Form Filler
+# BolForm AI — Intelligent Multilingual AI-Powered Voice-Based Form Automation Platform
 
-**Author:** Zain ([https://github.com/mzain111](https://github.com/mzain111))  
+**Author:** Muhammad Zain ([https://github.com/mzain111](https://github.com/mzain111))  
 **Repository:** [https://github.com/mzain111/bolform-ai](https://github.com/mzain111/bolform-ai)  
+**Production URL:** [https://bolform-ai.vercel.app](https://bolform-ai.vercel.app)
 
-> **One-Line Pitch:** Speak once in English, Urdu (`اردو`), or Roman Urdu to auto-fill pre-built templates, scanned paper forms, or custom forms using Google Gemini multimodal AI — with missing-field voice prompts, bilingual read-aloud, and printable PDF export.
-
----
-
-## Problem Statement
-
-Long digital and paper forms (hospital patient intake, university admissions, job applications, banking KYC) create major friction for:
-1. **Multilingual & Non-Technical Users:** Millions of citizens are comfortable speaking in Urdu or mixed Urdu-English (Roman Urdu) rather than typing formal English into dozens of small inputs.
-2. **Paper-First Workflows:** Clinics, offices, and campuses still hand out physical printed sheets that require manual digitization.
-3. **Incomplete Submissions:** Users frequently miss required fields and struggle to review what they entered before submitting.
-
-**BolForm AI** eliminates manual form typing by pairing multimodal Gemini Vision (blank form digitization) and Gemini Audio/Language understanding (bilingual voice auto-fill) with persistent MongoDB storage.
+> **Overview:** Speak naturally in English, Urdu (`اردو`), Roman Urdu, or mixed code-switched speech to auto-fill pre-built Pakistani form templates, scanned paper forms, or custom forms using Google Gemini multimodal AI — complete with evidence-based confidence scoring, smart error detection, a conversational step-by-step assistant, analytics, privacy governance, and an accessible Urdu-first dark/light UI.
 
 ---
 
-## Key Features
+## Core Capabilities
 
-- **3 Form Sources (`/fill`):**
-  1. **Pre-Built Templates:** Hospital Patient Intake Form, Job Application Form, University Admission Form, and Customer KYC Form.
-  2. **Scan Blank Paper Form (`POST /api/ai/extract-form`):** Upload or snap a photo of any blank paper form; Gemini Vision detects the form title and generates interactive fields (`text`, `number`, `date`, `email`, `tel`, `textarea`, `select`) with English & Urdu labels.
-  3. **Custom Form Builder:** Add or remove custom fields on the fly with English/Urdu labels, types, options, and required flags.
-- **Dual Voice Input Bar:**
-  - **Record Voice (Gemini Audio):** Uses browser `MediaRecorder` to capture natural Urdu + English mixed audio and send it as `inlineData` to Gemini (`POST /api/ai/fill-form`).
-  - **Live Dictation + Text Fallback:** Uses `window.SpeechRecognition` / `webkitSpeechRecognition` with `en-US` / `ur-PK` language toggle, plus an editable transcript fallback box.
-- **Smart Auto-Fill & Missing-Field Assistant:**
-  - Maps speech to matching fields while **preserving already-filled answers** unless explicitly corrected.
-  - Highlights unfilled required fields and lets the user tap the mic again to fill only what is missing.
-  - Built-in Web Speech API (`window.speechSynthesis`) read-aloud button (`Read Aloud (EN)` / `اردو میں سنیں`) reads missing-field prompts or filled summaries aloud.
-- **Saved Forms History (`/history`) & Printable Sheet (`/forms/[id]/print`):**
-  - Save completed forms or drafts to MongoDB (`FormSubmission`), search/filter, edit values inline, export as JSON, or print/save as PDF with a clean `@media print` layout.
-- **Resilient Gemini Engine (`lib/gemini.js`):**
-  - Multi-key rotation (comma-separated `GEMINI_API_KEY`) on HTTP `429` / `503`.
-  - Dynamic model discovery via `GET /v1beta/models`, prioritizing `gemini-3.8-flash`, `gemini-3*-flash*`, and `gemini-2.5-flash` while strictly excluding zero-quota/specialized models (`omni`, `exp`, `experimental`, `live`, `tts`, `imagen`, `veo`, `embedding`, `robotics`, `computer-use`, `deep-research`, `2.0`, `1.5`, `1.0`).
-
----
-
-## System Architecture
-
-```text
-Browser Client (Next.js App Router)
-  ├── /             Landing Page + Interactive Bilingual Demo Preview
-  ├── /login        JWT Auth Sign-In (/register for Sign-Up)
-  ├── /fill         3 Form Sources + MediaRecorder / SpeechRecognition + SpeechSynthesis
-  ├── /history      Saved Forms Search, Filter, Edit, JSON Export & Delete
-  └── /forms/[id]/print   Clean @media print PDF Sheet
-         │
-         ▼  HTTPS + httpOnly JWT Cookie (`bolform_session` via jose)
-Next.js Route Handlers (maxDuration = 60 on AI routes)
-  ├── /api/auth/*              Register, Login, Logout (Zod + bcryptjs cost 10 + jose)
-  ├── /api/ai/extract-form     Canvas-compressed image ──► Gemini Vision ──► Form Schema
-  ├── /api/ai/fill-form        Audio / Transcript + currentValues ──► Gemini ──► Merged Values
-  └── /api/forms & /api/forms/[id]   User-scoped MongoDB CRUD (`FormSubmission`)
-         │
-         ▼
-MongoDB Atlas (Mongoose cached serverless connection in `lib/db.js`)
-  ├── users            (name, unique email, passwordHash, preferredLanguage, createdAt)
-  └── formsubmissions  (userId, title, titleUrdu, templateId, sourceType, fields, values, status)
-```
+1. **Multilingual Voice & Text Auto-Fill (`/fill`):**
+   - Dual voice capture using browser `MediaRecorder` (sending audio `inlineData` to Gemini via `POST /api/autofill`) and live Web Speech `SpeechRecognition` (`ur-PK` / `en-US`) plus editable text transcript fallback.
+   - Automatic language detection across **English**, **Urdu**, **Roman Urdu**, and **Mixed Urdu + English** code-switched speech, surfacing a live detected-language status pill.
+   - Preserves existing filled answers while applying targeted voice corrections (e.g., `"Naam ghalat hai, Zain likho"`).
+2. **Evidence-Based AI Confidence Scoring & Verification Badges:**
+   - Calibrates Gemini's per-field acoustic/OCR evidence with deterministic Pakistani format checks (`XXXXX-XXXXXXX-X` CNIC, `03XX-XXXXXXX` mobile, email syntax, dropdown options, Yes/No checkboxes).
+   - Renders color-coded badges per field: **High (`85%–100%` Verified)**, **Medium (`60%–84%` Check)**, and **Low / Uncertain (`< 60%` Uncertain)** with one-click **Confirm** and automatic `100% Manual Verified` state on edit.
+3. **Smart Cross-Field Error & Consistency Detection:**
+   - Non-blocking validation banner flagging invalid Pakistani mobile numbers, email syntax/domain typos (e.g., `.con`, `gmial.com`), incomplete CNICs, unrealistic ages, duplicate applicant/guardian names or repeated phone numbers, and missing mandatory fields—with one-click **Apply Suggested Fix** and **Jump to field** controls.
+4. **Conversational AI Form Assistant:**
+   - Live completion progress bar (`Completed: X / Y required fields`) and average AI confidence readout.
+   - Automatically identifies the next missing required or low-confidence field, prompts in the user's preferred/detected language, accepts direct **Voice Reply** or **Text Reply + Send**, reads questions aloud via Web Speech `speechSynthesis`, and provides a **Review & Confirm Answers** modal before final submission.
+5. **Advanced Document & CNIC OCR Pipeline:**
+   - Client-side `<canvas>` **blur (Laplacian variance) and brightness quality gate** before uploading CNICs or blank form scans, with **Retake Photo** / **Proceed Anyway** options and browser JPEG compression (`compressPhoto`).
+   - Enhanced `/api/ai/extract-form` extraction supporting **checkboxes** (`Yes` / `No`) and **grouped/tabular sections**.
+   - Interactive **Side-by-Side Document Preview** panel with **Zoom In / Out / Reset** and **Rotate 90°** controls.
+6. **Analytics Dashboard (`/analytics`):**
+   - Tracks total completed forms, scanned OCR documents processed, completion rate, average completion time (`completionTimeSeconds`), and AI extraction confidence, plus SVG/Tailwind breakdowns for form sources, detected speech languages, and recent submissions.
+7. **Form History Management (`/history`) & Printable Slips (`/forms/[id]/print`):**
+   - 3-card KPI strip, title search, source filter tabs (`All`, `Templates`, `Scanned`, `Custom`), inline field editing, **A4 PDF export** (`jsPDF`), **JSON export**, **WhatsApp share**, and clean `@media print` printable slips.
+8. **Accessible Urdu-First (`EN / اردو`) & Persistent Dark/Light Mode:**
+   - Navbar toggles persisted in `localStorage` (`bolform_ui_lang` and `bolform_theme`) with `dir="rtl"` Urdu-first field labels, comfortable `.urdu-text` line-height, automatic Urdu speech synthesis selection, and full Tailwind v4 dark mode across workspaces.
+9. **Privacy & Data Governance (`/api/privacy`):**
+   - Sensitive-field masking (`CNIC`, `phone`, `email`) via `maskSensitiveValue` in History cards and the pre-submission Review modal.
+   - Transient image processing (uploaded CNIC and paper form photos stay in client memory for OCR and are never persisted to MongoDB or server disk).
+   - Authenticated, user-scoped deletion controls for **Delete All Form History** and **Delete Account & All Data**.
 
 ---
 
-## Folder Structure
+## Tech Stack
+
+- **Framework:** Next.js `16.5.1` (App Router, Turbopack, `proxy.js` route protection)
+- **UI & Styling:** React `19.3.1`, Tailwind CSS v4 (`@tailwindcss/turbopack`), `lucide-react`
+- **AI & Validation:** Google Gemini REST API (`v1beta`, `x-goog-api-key` header, multi-key/model rotation across `gemini-3.5-flash-lite` and `gemini-2.5-flash`), `zod`
+- **Database & Auth:** MongoDB + `mongoose`, `bcryptjs` password hashing, `jose` HS256 JWT `httpOnly` session cookies (`bolform_session`)
+- **PDF & Exports:** `jspdf` client-side PDF generation + `@media print` sheets
+
+---
+
+## Project Structure
 
 ```text
 bolform-ai/
 ├── app/
-│   ├── (auth)/login & register    # Authentication UI
+│   ├── (auth)/login & register      # Sign-in and account registration
+│   ├── analytics/page.jsx           # Protected Analytics & Privacy dashboard
 │   ├── api/
-│   │   ├── ai/extract-form        # Blank paper form OCR -> JSON schema
-│   │   ├── ai/fill-form           # Voice audio/transcript -> merged field values
-│   │   ├── auth/                  # register, login, logout handlers
-│   │   └── forms/                 # GET, POST, GET [id], PATCH [id], DELETE [id]
-│   ├── fill/page.jsx              # Smart Voice Form Workspace
-│   ├── forms/[id]/print/page.jsx  # Clean Printable / PDF View
-│   ├── history/page.jsx           # Saved Forms History & JSON Export
-│   └── page.jsx                   # Landing Page with Interactive Preview
-├── components/                    # FillWorkspace, HistoryWorkspace, VoiceFeedbackSpeaker, etc.
-├── docs/proposal.md               # Semester Proposal, Architecture & Viva Talking Points
+│   │   ├── ai/extract-form/route.js # Blank form OCR (fields, checkboxes, sections)
+│   │   ├── autofill/route.js        # Voice/text/CNIC autofill + confidence + validation
+│   │   ├── auth/                    # login, logout, register
+│   │   ├── forms/                   # GET, POST, GET/PATCH/DELETE [id]
+│   │   ├── privacy/route.js         # DELETE history or account + all data
+│   │   └── submissions/route.js     # Re-exports /api/forms handlers
+│   ├── fill/page.jsx                # Protected Smart Voice Form workspace
+│   ├── forms/[id]/print/page.jsx    # Printable A4 form sheet
+│   ├── history/page.jsx             # Saved Forms history, edit & export
+│   ├── globals.css                  # Tailwind v4 dark variant, .urdu-text, print rules
+│   ├── layout.js                    # Root layout + PreferencesProvider
+│   └── page.jsx                     # Public landing page + interactive demo
+├── components/                      # FillWorkspace, HistoryWorkspace, AnalyticsWorkspace,
+│                                    # Navbar, AppShell, PreferencesProvider, VoiceFeedbackSpeaker, etc.
+├── config/formTemplates.ts          # 5 bilingual Pakistani form templates
 ├── lib/
-│   ├── auth.js                    # jose HS256 JWT & httpOnly cookie helpers
-│   ├── db.js                      # Cached Mongoose connection for serverless
-│   ├── gemini.js                  # Resilient multi-key Gemini Vision + Audio pipeline
-│   ├── templates.js               # 4 pre-built bilingual form templates
-│   └── validators.js              # Strict Zod schemas
+│   ├── auth.js                      # JWT signing/verification & httpOnly cookies
+│   ├── db.js                        # Cached serverless Mongoose connection
+│   ├── exportUtils.js               # jsPDF slip builder & WhatsApp share URL
+│   ├── formatters.js                # Pakistani formatting, smart validation & masking
+│   ├── gemini.js                    # Multimodal Gemini OCR/voice engine & key rotation
+│   └── validators.js                # Zod schemas & deterministic confidence calibration
 ├── models/
-│   ├── FormSubmission.js          # Saved user form submissions schema
-│   └── User.js                    # User account schema
-├── proxy.js                       # Route protection redirecting to /login
-├── .env.example                   # Environment template
-└── package.json
+│   ├── FormSubmission.js            # Submission schema (fields, values, aiMetadata, duration)
+│   └── User.js                      # User account schema
+└── proxy.js                         # Route guard for /fill, /history, /forms, /analytics
 ```
 
 ---
 
-## Local Setup & Environment Variables
+## Setup & Environment Variables
 
-1. Clone & install dependencies:
+1. **Install dependencies:**
    ```bash
-   git clone https://github.com/mzain111/bolform-ai.git
-   cd bolform-ai
    npm install
    ```
-2. Create `.env.local` from `.env.example`:
+2. **Configure environment variables in `.env.local` (see `.env.example`):**
 
-   | Variable | Required | Description |
+   | Variable | Required | Purpose |
    | :--- | :---: | :--- |
    | `MONGODB_URI` | Yes | MongoDB Atlas connection string |
-   | `GEMINI_API_KEY` | Yes | Google AI Studio key (comma-separated for multi-key rotation) |
    | `JWT_SECRET` | Yes | Secret string (32+ chars) for signing `httpOnly` session cookies |
+   | `GEMINI_API_KEY` | Yes | Google Gemini API key (supports comma-separated keys for rotation) |
 
-3. Run locally or build:
+   Optional overrides supported by `lib/gemini.js`: `GEMINI_API_KEYS`, `GEMINI_MODEL`, `AI_MODEL`.
+
+3. **Run locally & verify:**
    ```bash
-   npm run dev     # http://localhost:3000
-   npm run lint    # ESLint verification
-   npm run build   # Production Next.js build
+   npm run dev                         # http://localhost:3000
+   npm run lint                        # ESLint check
+   npx tsc --noEmit -p jsconfig.json   # TypeScript / jsconfig verification
+   npm run build                       # Production Next.js build
    ```
+
+---
+
+## Evaluation & Demo Guide
+
+1. **Register or Sign In:** Open `/register` (or `/login`) to create an account and receive an authenticated `bolform_session` cookie.
+2. **Try Templates, Voice & CNIC OCR (`/fill`):**
+   - Pick any of the 5 Pakistani form templates (e.g., *Hospital / OPD Slip*, *University Admission Form*, *Govt / WASA / Police Complaint*) or upload a photo of a blank paper form under **Scan Blank Form**.
+   - Click **Record Voice** or type mixed Urdu/English text (e.g., `"Mera naam Zain Ali hai, CNIC 3520212345671, phone 03001234567"`), inspect the detected language pill, per-field confidence badges, and any one-click fixes in the **Smart Error & Consistency Check** banner.
+   - Use the **Conversational AI Form Assistant** to answer remaining missing/uncertain fields step-by-step, inspect uploaded scans in the zoomable/rotatable **Side-by-Side Document Preview**, and submit via **Review & Confirm Answers**.
+3. **Test Accessibility & Theme Toggles:** Use the **EN / اردو** and **Light / Dark** toggles in the top navbar to switch between English and Urdu-first RTL layout or dark/light themes across all screens.
+4. **Inspect History, Exports & Analytics:**
+   - Open `/history` to toggle **Mask Sensitive Data**, edit saved entries, export **PDF** or **JSON**, share via **WhatsApp**, or open `/forms/[id]/print`.
+   - Open `/analytics` to inspect KPI cards, source/language charts, submission durations, AI extraction confidence, and **Privacy & Data Governance** controls.

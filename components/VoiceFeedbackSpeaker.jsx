@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Square, Volume2 } from "lucide-react";
+import { usePreferences } from "@/components/PreferencesProvider";
 
 function pickVoice(voices, preferredLangPrefix) {
   if (!Array.isArray(voices) || voices.length === 0) return null;
@@ -26,10 +27,13 @@ export default function VoiceFeedbackSpeaker({
     () => typeof window !== "undefined" && "speechSynthesis" in window
   );
 
+  const { uiLang } = usePreferences();
   const preferredLang =
     detectedLanguage?.primary && detectedLanguage.primary !== "en"
       ? "ur"
-      : "en";
+      : !detectedLanguage?.primary && uiLang === "ur"
+        ? "ur"
+        : "en";
 
   useEffect(() => {
     if (!supported) return;
@@ -165,10 +169,10 @@ export default function VoiceFeedbackSpeaker({
         onClick={() => handleSpeak("en")}
         className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
           activeLang === "en"
-            ? "bg-slate-900 text-white"
+            ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
             : preferredLang === "en" && detectedLanguage?.primary
-              ? "border border-indigo-300 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100"
-              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+              ? "border border-indigo-300 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
         }`}
       >
         {activeLang === "en" ? (
@@ -178,7 +182,7 @@ export default function VoiceFeedbackSpeaker({
           </>
         ) : (
           <>
-            <Volume2 className="h-3.5 w-3.5 text-indigo-600" />
+            <Volume2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>Read Aloud (EN)</span>
           </>
         )}
@@ -192,7 +196,7 @@ export default function VoiceFeedbackSpeaker({
         className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
           activeLang === "ur"
             ? "bg-indigo-700 text-white"
-            : "border border-indigo-200 bg-indigo-50/70 text-indigo-800 hover:bg-indigo-100"
+            : "border border-indigo-200 bg-indigo-50/70 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200 dark:hover:bg-indigo-900/60"
         }`}
       >
         {activeLang === "ur" ? (

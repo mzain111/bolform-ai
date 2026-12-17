@@ -9,9 +9,19 @@ const formFieldSchema = new mongoose.Schema(
     placeholder: { type: String, default: "", trim: true },
     type: {
       type: String,
-      enum: ["text", "number", "date", "email", "tel", "textarea", "select"],
+      enum: [
+        "text",
+        "number",
+        "date",
+        "email",
+        "tel",
+        "textarea",
+        "select",
+        "checkbox",
+      ],
       default: "text",
     },
+    section: { type: String, default: "", trim: true },
     required: { type: Boolean, default: false },
     options: { type: [String], default: [] },
   },
@@ -64,6 +74,11 @@ const formSubmissionSchema = new mongoose.Schema(
     aiMetadata: {
       type: mongoose.Schema.Types.Mixed,
       default: null,
+    },
+    completionTimeSeconds: {
+      type: Number,
+      default: null,
+      min: 0,
     },
     createdAt: {
       type: Date,
