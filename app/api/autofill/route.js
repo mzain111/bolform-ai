@@ -50,7 +50,17 @@ export async function POST(request) {
     }
 
     const result = await autofillFormWithGemini(parsed.data);
-    return NextResponse.json(result, { status: 200 });
+    return NextResponse.json(
+      {
+        updatedFields: result.updatedFields,
+        fieldConfidence: result.fieldConfidence,
+        detectedLanguage: result.detectedLanguage,
+        validationIssues: result.validationIssues,
+        missingRequiredFields: result.missingRequiredFields,
+        confirmationMessage: result.confirmationMessage,
+      },
+      { status: 200 }
+    );
   } catch (error) {
     if (error instanceof GeminiAIError) {
       return NextResponse.json(

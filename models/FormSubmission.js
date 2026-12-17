@@ -61,6 +61,10 @@ const formSubmissionSchema = new mongoose.Schema(
       enum: ["completed", "draft"],
       default: "completed",
     },
+    aiMetadata: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     createdAt: {
       type: Date,
       default: Date.now,

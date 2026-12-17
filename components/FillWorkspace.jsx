@@ -4,11 +4,14 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   Camera,
+  Check,
   CheckCircle2,
   CreditCard,
   Download,
   FileSpreadsheet,
+  Languages,
   Loader2,
   MessageCircle,
   Mic,
@@ -17,16 +20,19 @@ import {
   Printer,
   RotateCcw,
   Save,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
   UploadCloud,
+  Wand2,
   X,
 } from "lucide-react";
 import VoiceFeedbackSpeaker from "@/components/VoiceFeedbackSpeaker";
 import { FORM_TEMPLATES } from "@/config/formTemplates";
 import { buildWhatsAppShareUrl, downloadFormPdf } from "@/lib/exportUtils";
+import { detectFormValidationIssues } from "@/lib/formatters";
 
 const FIELD_TYPES = [
   { value: "text", label: "Text" },
@@ -169,6 +175,8 @@ export default function FillWorkspace() {
   const [isFillingAI, setIsFillingAI] = useState(false);
   const [confirmationMessage, setConfirmationMessage] = useState("");
   const [lastUpdatedKeys, setLastUpdatedKeys] = useState([]);
+  const [fieldConfidence, setFieldConfidence] = useState({});
+  const [detectedLanguage, setDetectedLanguage] = useState(null);
   const [error, setError] = useState("");
 
   // Save Submission state
@@ -203,6 +211,51 @@ export default function FillWorkspace() {
   const requiredFields = fields.filter((f) => f.required);
   const filledRequiredCount =
     requiredFields.length - missingRequiredFields.length;
+  const validationIssues = detectFormValidationIssues(fields, values);
+  const smartErrorCount = validationIssues.filter(
+    (issue) => issue.type !== "missing_required"
+  ).length;
+
+  function markFieldManualVerified(fieldId) {
+    setFieldConfidence((prev) => ({
+      ...prev,
+      [fieldId]: {
+        score: 100,
+        tier: "high",
+        uncertain: false,
+        reason: "Manually verified",
+        source: "manual",
+      },
+    }));
+  }
+
+  function handleFieldValueChange(fieldId, nextValue) {
+    setValues((prev) => ({ ...prev, [fieldId]: nextValue }));
+    if (String(nextValue ?? "").trim()) {
+      markFieldManualVerified(fieldId);
+    } else {
+      setFieldConfidence((prev) => {
+        if (!prev[fieldId]) return prev;
+        const copy = { ...prev };
+        delete copy[fieldId];
+        return copy;
+      });
+    }
+  }
+
+  function applyValidationFix(issue) {
+    if (!issue?.suggestedValue) return;
+    setValues((prev) => ({ ...prev, [issue.fieldId]: issue.suggestedValue }));
+    markFieldManualVerified(issue.fieldId);
+  }
+
+  function focusFormField(fieldId) {
+    const el = document.getElementById(`field-${fieldId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus();
+    }
+  }
 
   function selectTemplate(template) {
     setActiveTemplateId(template.id);
@@ -214,6 +267,8 @@ export default function FillWorkspace() {
     setValues(createEmptyValues(template.fields));
     setConfirmationMessage("");
     setLastUpdatedKeys([]);
+    setFieldConfidence({});
+    setDetectedLanguage(null);
     setSavedFormId(null);
     setSaveMessage("");
     setError("");
@@ -270,6 +325,8 @@ export default function FillWorkspace() {
       setFields(data.fields || []);
       setValues(createEmptyValues(data.fields || []));
       setLastUpdatedKeys([]);
+      setFieldConfidence({});
+      setDetectedLanguage(null);
       setConfirmationMessage(
         `Aap ke paper form se ${data.fields?.length || 0} fields nikal li gayi hain. Ab bol kar ya CNIC scan kar ke form bharain. Kya yeh maloomat theek hain?`
       );
@@ -334,6 +391,12 @@ export default function FillWorkspace() {
       delete copy[fieldId];
       return copy;
     });
+    setFieldConfidence((prev) => {
+      if (!prev[fieldId]) return prev;
+      const copy = { ...prev };
+      delete copy[fieldId];
+      return copy;
+    });
   }
 
   async function submitToAutofill({
@@ -386,6 +449,12 @@ export default function FillWorkspace() {
       if (data.updatedFields && typeof data.updatedFields === "object") {
         setValues((prev) => ({ ...prev, ...data.updatedFields }));
         setLastUpdatedKeys(Object.keys(data.updatedFields));
+      }
+      if (data.fieldConfidence && typeof data.fieldConfidence === "object") {
+        setFieldConfidence((prev) => ({ ...prev, ...data.fieldConfidence }));
+      }
+      if (data.detectedLanguage && typeof data.detectedLanguage === "object") {
+        setDetectedLanguage(data.detectedLanguage);
       }
       setConfirmationMessage(data.confirmationMessage || "");
       setSelectedCnic(null);
@@ -587,6 +656,23 @@ export default function FillWorkspace() {
     setSaveMessage("");
     setSaving(true);
 
+    const confidenceEntries = Object.values(fieldConfidence || {});
+    const averageConfidence =
+      confidenceEntries.length > 0
+        ? Math.round(
+            confidenceEntries.reduce((sum, item) => sum + (item.score || 0), 0) /
+              confidenceEntries.length
+          )
+        : null;
+    const aiMetadata =
+      detectedLanguage || confidenceEntries.length > 0
+        ? {
+            detectedLanguage: detectedLanguage || null,
+            averageConfidence,
+            fieldConfidence,
+          }
+        : null;
+
     try {
       const response = await fetch("/api/forms", {
         method: "POST",
@@ -599,6 +685,7 @@ export default function FillWorkspace() {
           fields,
           values,
           status,
+          aiMetadata,
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -1050,11 +1137,17 @@ export default function FillWorkspace() {
           </div>
         )}
 
-        {/* Confirmation & Missing-Field Assistant */}
-        {(confirmationMessage || missingRequiredFields.length > 0) && (
+        {/* Confirmation, Detected Language & Missing-Field Assistant */}
+        {(confirmationMessage || detectedLanguage || missingRequiredFields.length > 0) && (
           <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2">
+                {detectedLanguage?.label && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800">
+                    <Languages className="h-3.5 w-3.5 text-indigo-600" />
+                    <span>Detected: {detectedLanguage.label}</span>
+                  </span>
+                )}
                 <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
                   Required: {filledRequiredCount} / {requiredFields.length}
                 </span>
@@ -1070,7 +1163,12 @@ export default function FillWorkspace() {
                 fields={fields}
                 values={values}
                 feedbackEnglish={confirmationMessage}
-                feedbackUrdu=""
+                feedbackUrdu={
+                  detectedLanguage?.primary && detectedLanguage.primary !== "en"
+                    ? confirmationMessage
+                    : ""
+                }
+                detectedLanguage={detectedLanguage}
               />
             </div>
 
@@ -1129,6 +1227,8 @@ export default function FillWorkspace() {
               setValues(createEmptyValues(fields));
               setConfirmationMessage("");
               setLastUpdatedKeys([]);
+              setFieldConfidence({});
+              setDetectedLanguage(null);
               setSavedFormId(null);
               setSaveMessage("");
             }}
@@ -1144,6 +1244,33 @@ export default function FillWorkspace() {
             const val = values[field.id] ?? "";
             const isMissingRequired = field.required && !String(val).trim();
             const wasJustUpdated = lastUpdatedKeys.includes(field.id);
+            const conf = fieldConfidence?.[field.id];
+            const isUncertain = Boolean(
+              conf && (conf.uncertain || conf.tier === "low" || conf.score < 60)
+            );
+            const needsConfirm = Boolean(
+              conf && conf.source !== "manual" && conf.score < 85
+            );
+
+            let badgeText = "";
+            let badgeClasses = "";
+            if (conf) {
+              if (conf.source === "manual") {
+                badgeText = "100% Manual Verified";
+                badgeClasses =
+                  "border-emerald-200 bg-emerald-50 text-emerald-800";
+              } else if (conf.score >= 85) {
+                badgeText = `${conf.score}% Verified`;
+                badgeClasses =
+                  "border-emerald-200 bg-emerald-50 text-emerald-800";
+              } else if (conf.score >= 60) {
+                badgeText = `${conf.score}% Check`;
+                badgeClasses = "border-amber-300 bg-amber-50 text-amber-900";
+              } else {
+                badgeText = `${conf.score}% Uncertain`;
+                badgeClasses = "border-rose-300 bg-rose-50 text-rose-800";
+              }
+            }
 
             return (
               <div
@@ -1151,14 +1278,16 @@ export default function FillWorkspace() {
                 className={`rounded-xl border p-3.5 transition-colors ${
                   field.type === "textarea" ? "sm:col-span-2" : ""
                 } ${
-                  wasJustUpdated
-                    ? "border-emerald-400 bg-emerald-50/40"
-                    : isMissingRequired
-                      ? "border-amber-300 bg-amber-50/40"
-                      : "border-slate-200 bg-slate-50/40"
+                  isUncertain
+                    ? "border-rose-300 bg-rose-50/40 ring-2 ring-rose-200/80"
+                    : wasJustUpdated
+                      ? "border-emerald-400 bg-emerald-50/40"
+                      : isMissingRequired
+                        ? "border-amber-300 bg-amber-50/40"
+                        : "border-slate-200 bg-slate-50/40"
                 }`}
               >
-                <div className="mb-1.5 flex items-start justify-between gap-2">
+                <div className="mb-1.5 flex flex-wrap items-start justify-between gap-2">
                   <label
                     htmlFor={`field-${field.id}`}
                     className="block text-xs font-bold text-slate-800"
@@ -1174,16 +1303,43 @@ export default function FillWorkspace() {
                     )}
                   </label>
 
-                  {sourceTab === "custom" && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveField(field.id)}
-                      aria-label={`Remove ${field.label}`}
-                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {conf && (
+                      <span
+                        title={conf.reason || ""}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badgeClasses}`}
+                      >
+                        {conf.source === "manual" || conf.score >= 85 ? (
+                          <ShieldCheck className="h-3 w-3" />
+                        ) : (
+                          <AlertTriangle className="h-3 w-3" />
+                        )}
+                        <span>{badgeText}</span>
+                      </span>
+                    )}
+
+                    {needsConfirm && (
+                      <button
+                        type="button"
+                        onClick={() => markFieldManualVerified(field.id)}
+                        className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-800 transition-colors hover:bg-emerald-50"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>Confirm</span>
+                      </button>
+                    )}
+
+                    {sourceTab === "custom" && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveField(field.id)}
+                        aria-label={`Remove ${field.label}`}
+                        className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {field.type === "textarea" ? (
@@ -1193,24 +1349,22 @@ export default function FillWorkspace() {
                     value={val}
                     placeholder={field.placeholder || ""}
                     onChange={(e) =>
-                      setValues((prev) => ({
-                        ...prev,
-                        [field.id]: e.target.value,
-                      }))
+                      handleFieldValueChange(field.id, e.target.value)
                     }
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none"
+                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none ${
+                      isUncertain ? "border-rose-300" : "border-slate-300"
+                    }`}
                   />
                 ) : field.type === "select" ? (
                   <select
                     id={`field-${field.id}`}
                     value={val}
                     onChange={(e) =>
-                      setValues((prev) => ({
-                        ...prev,
-                        [field.id]: e.target.value,
-                      }))
+                      handleFieldValueChange(field.id, e.target.value)
                     }
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none ${
+                      isUncertain ? "border-rose-300" : "border-slate-300"
+                    }`}
                   >
                     <option value="">
                       {field.placeholder || "Select an option..."}
@@ -1228,18 +1382,96 @@ export default function FillWorkspace() {
                     value={val}
                     placeholder={field.placeholder || ""}
                     onChange={(e) =>
-                      setValues((prev) => ({
-                        ...prev,
-                        [field.id]: e.target.value,
-                      }))
+                      handleFieldValueChange(field.id, e.target.value)
                     }
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none"
+                    className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none ${
+                      isUncertain ? "border-rose-300" : "border-slate-300"
+                    }`}
                   />
+                )}
+
+                {isUncertain && conf?.reason && (
+                  <p className="mt-1.5 text-[11px] font-medium text-rose-700">
+                    {conf.reason} — edit above or tap Confirm if correct.
+                  </p>
                 )}
               </div>
             );
           })}
         </div>
+
+        {/* Smart Error & Consistency Detection Banner */}
+        {validationIssues.length > 0 && (
+          <div
+            role="status"
+            className={`mt-6 rounded-xl border p-4 ${
+              smartErrorCount > 0
+                ? "border-rose-200 bg-rose-50/70"
+                : "border-amber-200 bg-amber-50/70"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle
+                  className={`h-4 w-4 ${
+                    smartErrorCount > 0 ? "text-rose-600" : "text-amber-700"
+                  }`}
+                />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                  Smart Error &amp; Consistency Check ({validationIssues.length}{" "}
+                  {validationIssues.length === 1 ? "item" : "items"})
+                </h3>
+              </div>
+              <span className="text-[11px] font-medium text-slate-600">
+                Non-blocking — you can still save as Draft or fix below
+              </span>
+            </div>
+
+            <ul className="mt-3 space-y-2">
+              {validationIssues.map((issue) => (
+                <li
+                  key={issue.id}
+                  className="flex flex-col gap-2 rounded-lg border border-slate-200/90 bg-white px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex items-start gap-2">
+                    <span
+                      className={`mt-0.5 inline-block h-2 w-2 shrink-0 rounded-full ${
+                        issue.severity === "error"
+                          ? "bg-rose-500"
+                          : "bg-amber-500"
+                      }`}
+                    />
+                    <span className="font-medium text-slate-800">
+                      {issue.message}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {issue.suggestedValue && (
+                      <button
+                        type="button"
+                        onClick={() => applyValidationFix(issue)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                      >
+                        <Wand2 className="h-3 w-3" />
+                        <span>
+                          {issue.suggestedLabel || "Apply Suggested Fix"}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => focusFormField(issue.fieldId)}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      Jump to field
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Save Actions */}
         <div className="mt-6 flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">

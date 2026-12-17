@@ -84,6 +84,7 @@ export async function POST(request) {
       fields: data.fields,
       values: data.values,
       status: data.status,
+      aiMetadata: data.aiMetadata ?? null,
     });
 
     return NextResponse.json({ form: submission.toObject() }, { status: 201 });

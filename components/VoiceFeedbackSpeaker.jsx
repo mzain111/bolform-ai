@@ -18,12 +18,18 @@ export default function VoiceFeedbackSpeaker({
   values = {},
   feedbackEnglish = "",
   feedbackUrdu = "",
+  detectedLanguage = null,
 }) {
   const [activeLang, setActiveLang] = useState(null);
   const [voices, setVoices] = useState([]);
   const [supported] = useState(
     () => typeof window !== "undefined" && "speechSynthesis" in window
   );
+
+  const preferredLang =
+    detectedLanguage?.primary && detectedLanguage.primary !== "en"
+      ? "ur"
+      : "en";
 
   useEffect(() => {
     if (!supported) return;
@@ -52,7 +58,11 @@ export default function VoiceFeedbackSpeaker({
 
     if (lang === "ur") {
       const parts = [];
-      if (feedbackUrdu) parts.push(feedbackUrdu);
+      if (feedbackUrdu) {
+        parts.push(feedbackUrdu);
+      } else if (feedbackEnglish && /[\u0600-\u06FF]/.test(feedbackEnglish)) {
+        parts.push(feedbackEnglish);
+      }
       if (missing.length > 0) {
         parts.push(
           `باقی ضروری خانے یہ ہیں: ${missing
@@ -126,13 +136,39 @@ export default function VoiceFeedbackSpeaker({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
+      {detectedLanguage?.primary && (
+        <button
+          type="button"
+          onClick={() => handleSpeak(preferredLang)}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+            activeLang === preferredLang
+              ? "bg-indigo-700 text-white"
+              : "bg-indigo-600 text-white hover:bg-indigo-700"
+          }`}
+        >
+          {activeLang === preferredLang ? (
+            <>
+              <Square className="h-3.5 w-3.5 fill-current" />
+              <span>Stop Auto ({preferredLang === "ur" ? "ur-PK" : "en-US"})</span>
+            </>
+          ) : (
+            <>
+              <Volume2 className="h-3.5 w-3.5" />
+              <span>Speak ({preferredLang === "ur" ? "ur-PK" : "en-US"})</span>
+            </>
+          )}
+        </button>
+      )}
+
       <button
         type="button"
         onClick={() => handleSpeak("en")}
         className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
           activeLang === "en"
             ? "bg-slate-900 text-white"
-            : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+            : preferredLang === "en" && detectedLanguage?.primary
+              ? "border border-indigo-300 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100"
+              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
         }`}
       >
         {activeLang === "en" ? (
